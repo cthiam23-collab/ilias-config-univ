@@ -1,1 +1,1 @@
-Initial ILIAS deployment config for ABS University
+\"Final prep: fix Traefik labels, healthcheck, RPC paths, add runtime tools, SAML config, cron user\"  
