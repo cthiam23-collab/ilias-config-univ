@@ -264,6 +264,10 @@ sso_group_search_filter = "(memberUid=%s)"
 sso_group_admin = "cn=admins,ou=groups,dc=abs-univ,dc=com"
 sso_group_teacher = "cn=teachers,ou=groups,dc=abs-univ,dc=com"
 sso_group_student = "cn=students,ou=groups,dc=abs-univ,dc=com"
+sso_group_ta = "cn=teaching-assistants,ou=groups,dc=abs-univ,dc=com"
+sso_group_alumni = "cn=alumni,ou=groups,dc=abs-univ,dc=com"
+sso_group_researcher = "cn=researchers,ou=groups,dc=abs-univ,dc=com"
+sso_group_eassistant = "cn=e-assistants,ou=groups,dc=abs-univ,dc=com"
 
 [saml]
 saml_enabled = "0"
@@ -284,6 +288,22 @@ saml_attribute_map_lastname = "familyName"
 saml_attribute_map_email = "email"
 saml_create_users = "1"
 saml_update_user_attributes = "1"
+
+; SAML group mappings (must match Supabase IdP groups)
+saml_group_admin = "saml_admins"
+saml_group_teacher = "saml_teachers"
+saml_group_student = "saml_students"
+saml_group_ta = "saml_teaching_assistants"
+saml_group_alumni = "saml_alumni"
+saml_group_researcher = "saml_researchers"
+saml_group_eassistant = "saml_eassistants"
+saml_group_bind_admin = "SAML Admins"
+saml_group_bind_teacher = "SAML Teachers"
+saml_group_bind_student = "SAML Students"
+saml_group_bind_ta = "Teaching Assistant"
+saml_group_bind_alumni = "SAML Alumni"
+saml_group_bind_researcher = "SAML Researchers"
+saml_group_bind_eassistant = "E-Assistant"
 
 [security]
 registration_captcha = "1"
