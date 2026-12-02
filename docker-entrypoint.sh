@@ -251,12 +251,54 @@ sso_server = "ldap.abs-univ.com"
 sso_port = "389"
 sso_base_dn = "dc=abs-univ,dc=com"
 sso_user_dn_template = "uid=%s,ou=users,dc=abs-univ,dc=com"
+sso_bind_user = "cn=admin,dc=abs-univ,dc=com"
 sso_search_filter = "(&(objectClass=inetOrgPerson)(uid=%s))"
 sso_sync_on_login = "1"
 sso_attribute_map_login = "uid"
 sso_attribute_map_firstname = "givenName"
 sso_attribute_map_lastname = "sn"
 sso_attribute_map_email = "mail"
+sso_attribute_map_department = "ou"
+sso_group_dn = "ou=groups,dc=abs-univ,dc=com"
+sso_group_search_filter = "(memberUid=%s)"
+sso_group_admin = "cn=admins,ou=groups,dc=abs-univ,dc=com"
+sso_group_teacher = "cn=teachers,ou=groups,dc=abs-univ,dc=com"
+sso_group_student = "cn=students,ou=groups,dc=abs-univ,dc=com"
+
+[saml]
+saml_enabled = "0"
+saml_idp_entity_id = "https://supabase.com/guest/project/YOUR_PROJECT_ID"
+saml_idp_sso_login_url = "https://YOUR_PROJECT_ID.supabase.co/auth/v1/saml"
+saml_idp_sso_logout_url = ""
+saml_idp_x509_cert = ""
+saml_sp_entity_id = "https://ecampus.abs-univ.com/saml/metadata"
+saml_sp_assertion_consumer_service = "https://ecampus.abs-univ.com/saml/acs"
+saml_sp_single_logout_service = "https://ecampus.abs-univ.com/saml/sls"
+saml_nameid_format = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"
+saml_sign_assertions = "1"
+saml_sign_responses = "0"
+saml_name_attribute = "email"
+saml_attribute_map_login = "uid"
+saml_attribute_map_firstname = "givenName"
+saml_attribute_map_lastname = "familyName"
+saml_attribute_map_email = "email"
+saml_create_users = "1"
+saml_update_user_attributes = "1"
+
+[security]
+registration_captcha = "1"
+captcha_type = "recaptcha"
+recaptcha_site_key = ""
+recaptcha_secret_key = ""
+password_min_length = "8"
+password_require_uppercase = "1"
+password_require_lowercase = "1"
+password_require_number = "1"
+password_require_special = "0"
+account_lockout_enabled = "1"
+account_lockout_max_attempts = "5"
+account_lockout_duration = "900"
+csrf_enabled = "1"
 INICLIENT
 
 # Generate ilServer.properties
@@ -264,10 +306,10 @@ echo "[entrypoint] Generating ilServer.properties..."
 cat > "$CONFIG_DIR/ilServer.properties" << RPC
 ; ILIAS Java RPC Server Config - Auto-generated
 [Server]
-IpAddress = $(env_val ILIAS_RPC_IP 127.0.0.1)
+IpAddress = $(env_val ILIAS_RPC_HOST 127.0.0.1)
 Port = $(env_val ILIAS_RPC_PORT 11111)
-IndexPath = /var/www/ilias-data/index
-LogFile = /var/www/ilias-data/logs/ilServer.log
+IndexPath = /opt/ilias-data/index
+LogFile = /opt/ilias-data/logs/ilServer.log
 LogLevel = WARN
 NumThreads = 1
 RamBufferSize = 256
@@ -276,12 +318,15 @@ IndexMaxFileSizeMB = 500
 [Client1]
 ClientId = abs
 NicId = 0
-IliasIniPath = ${CONFIG_DIR}/ilias.ini.php
+IliasIniPath = /config/ilias.ini.php
 
 [ServerOptions]
 MaxFileDescriptors = 1024
 GCInterval = 60
-Daemonize = true
+MaxDocSize = 10485760
+MinimizeMemoryUsage = false
+ThreadPriority = 5
+Daemonize = false
 RPC
 
 # ------------------------------------------------------------------
@@ -321,6 +366,41 @@ else
         --setup \
         --config /var/www/ilias-data/config/minimal-config.json \
         2>&1 | tee /var/www/ilias-data/logs/setup.log
+
+    # ------------------------------------------------------------------
+    # 5a. Create cron user (ILIAS CLI requires a dedicated cron user)
+    # ------------------------------------------------------------------
+    echo "[entrypoint] Creating cron user..."
+    ILIAS_ADMIN_PASSWORD="${ILIAS_SETUP_PASS:-AbsUni2025Setup!}"
+    /usr/local/bin/php /var/www/ilias/cli/user-admin.php \
+        create cron_user "Cron Service" "" "cron@ecampus.abs-univ.com" \
+        --password="${ILIAS_ADMIN_PASSWORD}" \
+        --role admin \
+        2>&1 | tee /var/www/ilias-data/logs/cron-user.log || true
+
+    # ------------------------------------------------------------------
+    # 5b. Change root admin password from default "homer"
+    # ------------------------------------------------------------------
+    echo "[entrypoint] Setting root admin password..."
+    /usr/local/bin/php /var/www/ilias/cli/user-admin.php \
+        change-password root \
+        "${ILIAS_ADMIN_PASSWORD}" \
+        2>&1 | tee /var/www/ilias-data/logs/root-pass.log || true
+
+    # ------------------------------------------------------------------
+    # 5c. Configure RPC server settings in database (ILIAS 11 removed admin UI)
+    # ------------------------------------------------------------------
+    echo "[entrypoint] Configuring RPC server settings..."
+    RPC_HOST="$(env_val ILIAS_RPC_HOST ilias-rpc)"
+    RPC_PORT="$(env_val ILIAS_RPC_PORT 11111)"
+    mysql -h mysql -u ilias_abs -p"${ILIAS_DB_PASSWORD}" ilias_abs \
+        -e "INSERT INTO settings (froname, value) VALUES ('rpc_server_host', '${RPC_HOST}')
+        ON DUPLICATE KEY UPDATE value = '${RPC_HOST}';" \
+        2>&1 | tee /var/www/ilias-data/logs/rpc-settings.log || true
+    mysql -h mysql -u ilias_abs -p"${ILIAS_DB_PASSWORD}" ilias_abs \
+        -e "INSERT INTO settings (froname, value) VALUES ('rpc_server_port', '${RPC_PORT}')
+        ON DUPLICATE KEY UPDATE value = '${RPC_PORT}';" \
+        2>&1 | tee /var/www/ilias-data/logs/rpc-settings.log || true
 fi
 
 # ------------------------------------------------------------------
@@ -336,21 +416,12 @@ EOF
 fi
 
 # ------------------------------------------------------------------
-# 7. Start Java RPC server in background
+# 7. Java RPC server — started by ilias-rpc container (not here)
+#    The entrypoint only generates ilServer.properties; the dedicated
+#    RPC container picks it up from the shared config volume.
 # ------------------------------------------------------------------
-RPC_JAR="/var/www/ilias/Services/WebServices/RPC/lib/ilServer.jar"
-if [ -f "$RPC_JAR" ]; then
-    echo "[entrypoint] Starting Java RPC server..."
-    nohup java -Dfile.encoding=UTF-8 -Djava.awt.headless=true \
-        -jar "$RPC_JAR" \
-        "${CONFIG_DIR}/ilServer.properties" start \
-        > /var/www/ilias-data/logs/rpc-startup.log 2>&1 &
-    RPC_PID=$!
-    echo "[entrypoint] Java RPC server started (PID: $RPC_PID)"
-else
-    echo "[entrypoint] WARNING: ilServer.jar not found at $RPC_JAR"
-    echo "[entrypoint] Make sure ILIAS files are mounted correctly."
-fi
+echo "[entrypoint] RPC config generated at $CONFIG_DIR/ilServer.properties"
+echo "[entrypoint] ilias-rpc container will start the Java server."
 
 echo "[entrypoint] Configuration complete. Starting PHP-FPM..."
 exec "$@"

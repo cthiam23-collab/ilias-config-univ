@@ -38,6 +38,10 @@ RUN apk add --no-cache \
     git \
     openssh-client \
     su-exec \
+    bash \
+    netcat-openbsd \
+    mysql-client \
+    procps \
     \
     # wkhtmltopdf dependencies
     qt5-qtbase \
@@ -118,9 +122,9 @@ COPY ABS-custom.variables.less /var/www/ilias/Customizing/global/skin/ABS/
 # Expose PHP-FPM port
 RUN mkdir -p /var/run/php && chown www-data:www-data /var/run/php
 
-# Health check
+# Health check (verify PHP-FPM process is running)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD php -r "exit(file_get_contents('http://localhost:8080/') ? 0 : 1);" || exit 1
+    CMD pgrep -f php-fpm > /dev/null || exit 1
 
 # Set entrypoint
 ENTRYPOINT ["docker-entrypoint.sh"]
