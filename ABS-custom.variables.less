@@ -1,0 +1,93 @@
+# ===========================================================================
+# ABS University Skin Customization (LESS Variables)
+# Place in: /var/www/ilias/Customizing/global/skin/ABS/
+# ===========================================================================
+
+/*
+ * ABS University Business School - eCampus Custom Skin
+ * Based on Roxis skin (default ILIAS skin)
+ *
+ * Usage:
+ * 1. Copy this file to: Customizing/global/skin/ABS/custom.variables.less
+ * 2. In ILIAS Admin: Layout and Styles -> Create substyle "ABS"
+ * 3. Compile LESS: /usr/local/bin/lessc -x custom.variables.less > custom.css
+ */
+
+/* =========================================================================
+   Color Palette - ABS University Brand Colors
+   (Replace with actual ABS University brand colors)
+   ========================================================================= */
+
+@color-primary: #1a3c6e;        /* Primary - Deep Navy */
+@color-primary-light: #2b5ea7;  /* Primary Light */
+@color-primary-dark: #0d2240;   /* Primary Dark */
+@color-secondary: #c49a2b;      /* Secondary - Gold */
+@color-secondary-light: #e0b84d;/* Secondary Light */
+@color-accent: #2e7d32;         /* Accent - Green (success) */
+@color-danger: #c62828;         /* Danger/Alert */
+@color-warning: #f57f17;        /* Warning */
+@color-info: #0277bd;           /* Info */
+
+/* =========================================================================
+   Typography
+   ========================================================================= */
+
+@font-family-base: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+@font-size-base: 14px;
+@line-height-base: 1.6;
+
+/* =========================================================================
+   Layout
+   ========================================================================= */
+
+@header-height: 60px;
+@sidebar-width: 240px;
+@content-max-width: 1200px;
+
+/* =========================================================================
+   Borders & Shadows
+   ========================================================================= */
+
+@border-radius: 6px;
+@border-radius-small: 4px;
+@box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+@box-shadow-hover: 0 4px 8px rgba(0, 0, 0, 0.15);
+
+/* =========================================================================
+   Login Page
+   ========================================================================= */
+
+@login-bg-color: @color-primary-dark;
+@login-bg-gradient-start: @color-primary;
+@login-bg-gradient-end: @color-primary-dark;
+@login-box-bg: #ffffff;
+@login-box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+
+/* =========================================================================
+   Navigation
+   ========================================================================= */
+
+@nav-bg-color: @color-primary;
+@nav-text-color: #ffffff;
+@nav-hover-bg-color: @color-primary-light;
+@nav-active-bg-color: @color-secondary;
+
+/* =========================================================================
+   Buttons
+   ========================================================================= */
+
+@btn-primary-bg: @color-primary;
+@btn-primary-hover-bg: @color-primary-light;
+@btn-primary-text-color: #ffffff;
+@btn-secondary-bg: @color-secondary;
+@btn-secondary-hover-bg: @color-secondary-light;
+
+/* =========================================================================
+   Cards
+   ========================================================================= */
+
+@card-bg: #ffffff;
+@card-border: 1px solid #e0e0e0;
+@card-border-radius: @border-radius;
+@card-padding: 20px;
+@card-shadow: @box-shadow;

@@ -1,0 +1,62 @@
+{
+  "common": {
+    "client_id": "abs"
+  },
+  "database": {
+    "user": "ilias_abs",
+    "password": "${ILIAS_DB_PASSWORD:-AbsUniDb2025!xK9mPq}",
+    "database": "ilias_abs",
+    "host": "${ILIAS_DB_HOST:-mysql}",
+    "port": "3306",
+    "create_database": true,
+    "charset": "utf8",
+    "collation": "utf8_general_ci",
+    "engine": "InnoDB"
+  },
+  "filesystem": {
+    "data_dir": "${ILIAS_DATA_DIR:-/var/www/ilias-data}",
+    "log_dir": "${ILIAS_LOG_DIR:-/var/www/ilias-data/logs}",
+    "files_dir": "/var/www/ilias-data/files",
+    "tmp_dir": "/var/www/ilias-data/tmp"
+  },
+  "http": {
+    "path": "${ILIAS_DOMAIN:-ecampus.abs-univ.com}",
+    "secure": true
+  },
+  "language": {
+    "default_language": "fr",
+    "default_user_language": "fr",
+    "available_languages": ["fr", "en", "ar"],
+    "fallback_language": "en"
+  },
+  "server": {
+    "java_server_enabled": true,
+    "java_server_port": "${ILIAS_RPC_PORT:-11111}",
+    "java_server_ip": "${ILIAS_RPC_HOST:-127.0.0.1}"
+  },
+  "setup": {
+    "setup_pass": "${ILIAS_SETUP_PASS:-AbsUni2025Setup!}",
+    "admin_login": "${ILIAS_ADMIN_LOGIN:-root}",
+    "admin_password": "${ILIAS_ADMIN_PASSWORD:-AbsUniRoot2025!}",
+    "admin_firstname": "Administrator",
+    "admin_lastname": "ABS University",
+    "admin_email": "admin@ecampus.abs-univ.com",
+    "initial_language": "fr"
+  },
+  "auth": {
+    "method": "passwd",
+    "session_timeout": "3600",
+    "remember_me_days": "7",
+    "password_min_length": "8"
+  },
+  "mail": {
+    "protocol": "smtp",
+    "host": "${ILIAS_SMTP_HOST:-mailhog}",
+    "port": "${ILIAS_SMTP_PORT:-1025}",
+    "encryption": "${ILIAS_SMTP_ENCRYPTION:-none}",
+    "username": "${ILIAS_SMTP_USERNAME:-}",
+    "password": "${ILIAS_SMTP_PASSWORD:-}",
+    "from_address": "${ILIAS_MAIL_FROM_ADDRESS:-noreply@ecampus.abs-univ.com}",
+    "from_name": "${ILIAS_MAIL_FROM_NAME:-eCampus ABS University}"
+  }
+}

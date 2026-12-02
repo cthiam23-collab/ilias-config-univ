@@ -1,0 +1,25 @@
+# ===========================================================================
+# ILIAS Cron Job Configuration - ABS University eCampus
+# ===========================================================================
+
+# Systemd service for ILIAS cron (Ubuntu/Debian)
+# Install: cp ilias-cron.service /etc/systemd/system/
+#          systemctl enable ilias-cron
+#          systemctl start ilias-cron
+
+[Unit]
+Description=ILIAS Cron Service for ABS University eCampus
+After=network.target mariadb.service apache2.service
+Requires=mariadb.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/ilias
+ExecStart=/usr/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

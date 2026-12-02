@@ -1,0 +1,58 @@
+# ILIAS eCampus - ABS University
+# Coolify/Docker deployment
+
+# Dependencies
+/vendor/
+/node_modules/
+/dist/
+/build/
+
+# Environment & Config
+.env
+.env.local
+.env.production
+*.key
+*.pem
+*.crt
+
+# Docker
+.dockerignore
+Dockerfile.prod
+docker-compose.override.yml
+docker-compose.prod.yml
+
+# OS
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# ILIAS runtime
+/var/www/ilias-data/index/
+/var/www/ilias-data/logs/*.log
+/var/www/ilias-data/tmp/*
+/var/www/ilias-data/certificates/*.pdf
+/var/www/ilias-data/exports/*
+/var/www/ilias-data/imports/*
+
+# Logs
+*.log
+logs/
+
+# Backups
+*.sql.gz
+*.tar.gz
+*.bak
+backup/
+
+# Cache files
+.cache/
+.phpunit.result.cache
+
+# IDE
+.idea/
+.vscode/
+*.sublime-*
+.project
+.settings/

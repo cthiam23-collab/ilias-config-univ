@@ -1,0 +1,23 @@
+# ===========================================================================
+# ILIAS Crontab - Alternative to systemd (traditional cron)
+# ===========================================================================
+# Install: crontab -e  (as www-data user)
+# ===========================================================================
+
+# Run ILIAS cron jobs every 5 minutes
+*/5 * * * * /usr/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs >> /var/log/ilias/cron.log 2>&1
+
+# Purge old log entries daily at 2:00 AM
+0 2 * * * /usr/bin/php /var/www/ilias/cli/cron.php purge-log-files >> /var/log/ilias/cron.log 2>&1
+
+# Check external links weekly on Sunday at 3:00 AM
+0 3 * * 0 /usr/bin/php /var/www/ilias/cli/cron.php check-external-links >> /var/log/ilias/cron.log 2>&1
+
+# Check web links weekly on Sunday at 3:30 AM
+30 3 * * 0 /usr/bin/php /var/www/ilias/cli/cron.php check-web-links >> /var/log/ilias/cron.log 2>&1
+
+# Clean up temp files daily at 4:00 AM
+0 4 * * * /usr/bin/php /var/www/ilias/cli/cron.php cleanup-temp-files >> /var/log/ilias/cron.log 2>&1
+
+# Send pending mail queue every 10 minutes
+*/10 * * * * /usr/bin/php /var/www/ilias/cli/cron.php send-mail >> /var/log/ilias/cron.log 2>&1

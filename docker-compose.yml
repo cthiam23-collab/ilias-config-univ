@@ -1,0 +1,267 @@
+# ===========================================================================
+# Docker Compose - ILIAS 11.x on Coolify (Ubuntu VPS)
+# ===========================================================================
+# Deploy to Coolify: copy this file to project root, Coolify auto-detects it
+# Or use Coolify's "Compose" deploy type and paste content
+# ===========================================================================
+
+services:
+  # -----------------------------------------------------------------------
+  # ILIAS Application (PHP-FPM + Nginx)
+  # -----------------------------------------------------------------------
+  ilias-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ILIAS_VERSION: "11.4"
+    image: ilias-abs:latest
+    container_name: ilias-app
+    restart: unless-stopped
+    environment:
+      - ILIAS_DB_HOST=mysql
+      - ILIAS_DB_PORT=3306
+      - ILIAS_DB_USER=ilias_abs
+      - ILIAS_DB_PASSWORD=${ILIAS_DB_PASSWORD}
+      - ILIAS_DB_NAME=ilias_abs
+      - ILIAS_DOMAIN=ecampus.abs-univ.com
+      - ILIAS_PROTOCOL=https
+      - ILIAS_DATA_DIR=/var/www/ilias-data
+      - ILIAS_LOG_DIR=/var/www/ilias-data/logs
+      - ILIAS_MAINTENANCE_MODE=0
+      - ILIAS_PHP_MAX_EXECUTION=600
+      - ILIAS_PHP_MEMORY=512M
+      - ILIAS_PHP_UPLOAD=256M
+      - PHP_FPM_PM=dynamic
+      - PHP_FPM_PM_MAX_CHILDREN=30
+      - PHP_FPM_PM_START_SERVERS=3
+      - PHP_FPM_PM_MIN_SPARE_SERVERS=2
+      - PHP_FPM_PM_MAX_SPARE_SERVERS=5
+    volumes:
+      - ilias-app-data:/var/www/ilias
+      - ilias-data-data:/var/www/ilias-data
+      - ilias-config:/var/www/ilias-data/config
+    networks:
+      - ilias-network
+      - coolify-traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.ilias.rule=Host(`ecampus.abs-univ.com`)"
+      - "traefik.http.routers.ilias.entrypoints=websecure"
+      - "traefik.http.routers.ilias.tls.certresolver=letsencrypt"
+      - "traefik.http.services.ilias.loadbalancer.server.port=8080"
+      - "traefik.http.middlewares.ilias-headers.securityheaders.stsseconds=63072000"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  # -----------------------------------------------------------------------
+  # MySQL 8.0 Database
+  # -----------------------------------------------------------------------
+  mysql:
+    image: mysql:8.0
+    container_name: ilias-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ilias_abs
+      MYSQL_USER: ilias_abs
+      MYSQL_PASSWORD: ${ILIAS_DB_PASSWORD}
+      MYSQL_CHARSET: utf8
+      MYSQL_COLLATION: utf8_general_ci
+    command: >
+      --character-set-server=utf8
+      --collation-server=utf8_general_ci
+      --default-authentication-plugin=mysql_native_password
+      --innodb-buffer-pool-size=512M
+      --innodb-log-file-size=256M
+      --max-connections=100
+      --tmp-table-size=64M
+      --max-heap-table-size=64M
+      --query-cache-type=1
+      --query-cache-size=32M
+      --slow-query-log=1
+      --slow-query-log-file=/var/log/mysql/slow.log
+    volumes:
+      - ilias-mysql-data:/var/lib/mysql
+      - ilias-mysql-logs:/var/log/mysql
+    networks:
+      - ilias-network
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 2G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  # -----------------------------------------------------------------------
+  # Java RPC Server (Lucene Search + PDF Generation)
+  # -----------------------------------------------------------------------
+  ilias-rpc:
+    image: eclipse-temurin:17-jre-alpine
+    container_name: ilias-rpc
+    restart: unless-stopped
+    command: >
+      java -Dfile.encoding=UTF-8
+           -Djava.awt.headless=true
+           -jar /opt/ilServer.jar
+           /config/ilServer.properties start
+    volumes:
+      - ilias-rpc-data:/opt/ilias-data
+      - ilias-config:/config
+    networks:
+      - ilias-network
+    environment:
+      - TZ=Africa/Algiers
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+  # -----------------------------------------------------------------------
+  # Nginx Reverse Proxy (for ILIAS PHP-FPM)
+  # -----------------------------------------------------------------------
+  ilias-nginx:
+    image: nginx:1.25-alpine
+    container_name: ilias-nginx
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-ilias.conf:/etc/nginx/conf.d/ilias.conf:ro
+      - ilias-app-data:/var/www/ilias
+      - ilias-data-data:/var/www/ilias-data
+      - ilias-nginx-cache:/var/cache/nginx
+    depends_on:
+      - ilias-app
+    networks:
+      - coolify-traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.ilias-nginx.rule=Host(`ecampus.abs-univ.com`)"
+      - "traefik.http.routers.ilias-nginx.entrypoints=websecure"
+      - "traefik.http.routers.ilias-nginx.tls.certresolver=letsencrypt"
+      - "traefik.http.services.ilias-nginx.loadbalancer.server.port=8080"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+
+  # -----------------------------------------------------------------------
+  # MailHog (SMTP testing - swap for external SMTP in production)
+  # -----------------------------------------------------------------------
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: ilias-mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    networks:
+      - ilias-network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # -----------------------------------------------------------------------
+  # Cron Runner (ILIAS Scheduled Tasks)
+  # -----------------------------------------------------------------------
+  ilias-cron:
+    image: ilias-abs:latest
+    container_name: ilias-cron
+    restart: unless-stopped
+    volumes:
+      - ilias-app-data:/var/www/ilias
+      - ilias-data-data:/var/www/ilias-data
+      - ilias-config:/var/www/ilias-data/config
+    entrypoint: >
+      sh -c "
+        apk add --no-cache cronie &&
+        rc-update add crond &&
+        rc-service crond start &&
+        echo '*/5 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs >> /var/log/ilias/cron.log 2>&1' | crontab - &&
+        echo '0 2 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php purge-log-files >> /var/log/ilias/cron.log 2>&1' | crontab - &&
+        echo '0 4 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php cleanup-temp-files >> /var/log/ilias/cron.log 2>&1' | crontab - &&
+        echo '*/10 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php send-mail >> /var/log/ilias/cron.log 2>&1' | crontab - &&
+        tail -f /dev/null
+      "
+    depends_on:
+      - ilias-app
+      - mysql
+    networks:
+      - ilias-network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+
+# -----------------------------------------------------------------------
+# Volumes
+# -----------------------------------------------------------------------
+volumes:
+  ilias-app-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/coolify/volumes/ilias/app
+  ilias-data-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/coolify/volumes/ilias/data
+  ilias-mysql-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/coolify/volumes/ilias/mysql
+  ilias-mysql-logs:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias/mysql-logs
+  ilias-nginx-cache:
+    driver: local
+  ilias-rpc-data:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias/rpc
+  ilias-config:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias/config
+
+# -----------------------------------------------------------------------
+# Networks
+# -----------------------------------------------------------------------
+networks:
+  ilias-network:
+    driver: bridge
+  coolify-traefik:
+    external: true
