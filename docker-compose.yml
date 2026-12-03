@@ -76,10 +76,9 @@ services:
       --max-connections=100
       --tmp-table-size=64M
       --max-heap-table-size=64M
-      --query-cache-type=1
-      --query-cache-size=32M
       --slow-query-log=1
       --slow-query-log-file=/var/log/mysql/slow.log
+      --default-time-zone='+01:00'
     volumes:
       - ilias-mysql-data:/var/lib/mysql
       - ilias-mysql-logs:/var/log/mysql
@@ -107,7 +106,7 @@ services:
            -jar /var/www/ilias/Services/WebServices/RPC/lib/ilServer.jar
            /config/ilServer.properties start
     volumes:
-      - ilias-rpc-data:/opt/ilias-data
+      - ilias-rpc-data:/var/www/ilias-data
       - ilias-config:/config
       - ilias-app-data:/var/www/ilias:ro
     networks:
@@ -188,14 +187,12 @@ services:
       - ilias-config:/var/www/ilias-data/config
     entrypoint: >
       sh -c "
-        apk add --no-cache cronie &&
-        rc-update add crond &&
-        rc-service crond start &&
-        echo '*/5 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs >> /var/log/ilias/cron.log 2>&1' | crontab - &&
-        echo '0 2 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php purge-log-files >> /var/log/ilias/cron.log 2>&1' | crontab - &&
-        echo '0 4 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php cleanup-temp-files >> /var/log/ilias/cron.log 2>&1' | crontab - &&
-        echo '*/10 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php send-mail >> /var/log/ilias/cron.log 2>&1' | crontab - &&
-        tail -f /dev/null
+        echo '*/5 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs >> /var/log/ilias/cron.log 2>&1' > /etc/crontabs/root &&
+        echo '0 2 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php purge-log-files >> /var/log/ilias/cron.log 2>&1' >> /etc/crontabs/root &&
+        echo '0 4 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php cleanup-temp-files >> /var/log/ilias/cron.log 2>&1' >> /etc/crontabs/root &&
+        echo '*/10 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php send-mail >> /var/log/ilias/cron.log 2>&1' >> /etc/crontabs/root &&
+        mkdir -p /var/log/ilias &&
+        /usr/sbin/crond -f -l 2
       "
     depends_on:
       - ilias-app

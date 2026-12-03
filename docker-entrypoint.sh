@@ -207,17 +207,22 @@ login_show_registration = "1"
 registration_mode = "mail"
 registration_require_email_verification = "1"
 registration_auto_approve = "0"
+registration_mail_subject = "Bienvenue sur l'eCampus ABS University"
 
 [course]
 course_default_enrollment = "direct"
 course_allow_self_enrollment = "1"
 course_self_enrollment_requires_approval = "0"
+course_max_participants = "0"
 course_default_visibility = "logged_in"
 course_show_description = "1"
 
 [users]
 user_default_role = "user"
+user_available_departments = "Business Administration,Finance,Marketing,Human Resources,International Business,Law,Economics"
 profile_show_email = "1"
+profile_show_phone = "1"
+profile_show_address = "1"
 profile_show_avatar = "1"
 
 [assessment]
@@ -225,12 +230,26 @@ assessment_default_grade_scale = "0-20"
 assessment_allow_self_assessment = "1"
 assessment_show_results_immediately = "1"
 assessment_allow_multiple_attempts = "1"
+assessment_default_time_limit = "0"
+assessment_randomize_questions = "0"
+
+[communication]
+forum_allow_attachments = "1"
+forum_max_attachments = "5"
+forum_max_attachment_size = "10"
+forum_default_sort = "creation_date_desc"
+news_allow_comments = "1"
+news_max_items = "5"
+wiki_allow_editing = "1"
+wiki_allow_version_history = "1"
 
 [media]
 media_library_enabled = "1"
 media_library_max_size = "500"
 video_html5_enabled = "1"
+video_max_duration = "3600"
 audio_html5_enabled = "1"
+audio_max_duration = "1800"
 
 [storage]
 storage_limit_per_user = "1024"
@@ -240,6 +259,7 @@ trash_auto_purge = "1"
 
 [layout]
 system_style = "Roxis"
+enable_system_styles = "1"
 default_language = "fr"
 
 [plugin]
@@ -319,6 +339,11 @@ account_lockout_enabled = "1"
 account_lockout_max_attempts = "5"
 account_lockout_duration = "900"
 csrf_enabled = "1"
+
+[cron]
+cron_jobs_enabled = "1"
+cron_user = "admin"
+cron_client = "abs"
 INICLIENT
 
 # Generate ilServer.properties
@@ -381,10 +406,14 @@ if [ -f "/var/www/ilias/heartbeat.php" ] && [ -f "/var/www/ilias/heartbeat.json"
 else
     echo "[entrypoint] ILIAS not installed. Running initial setup..."
 
+    # Expand env vars in minimal-config.json template
+    echo "[entrypoint] Expanding env vars in minimal-config.json..."
+    envsubst < /var/www/ilias-data/config/minimal-config.json.template > "$CONFIG_DIR/minimal-config.json"
+
     # Run ILIAS setup via CLI
     /usr/local/bin/php /var/www/ilias/cli/setup.php \
         --setup \
-        --config /var/www/ilias-data/config/minimal-config.json \
+        --config "$CONFIG_DIR/minimal-config.json" \
         2>&1 | tee /var/www/ilias-data/logs/setup.log
 
     # ------------------------------------------------------------------

@@ -42,6 +42,7 @@ RUN apk add --no-cache \
     netcat-openbsd \
     mysql-client \
     procps \
+    gettext \
     \
     # wkhtmltopdf dependencies
     qt5-qtbase \
@@ -51,6 +52,7 @@ RUN apk add --no-cache \
     # Misc
     tzdata \
     icu-data-full \
+    cronie \
     && rm -rf /var/cache/apk/*
 
 # Install wkhtmltopdf
@@ -117,6 +119,7 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 COPY ilias.ini.php /var/www/ilias-data/config/ilias.ini.php.template
 COPY client.ini.php /var/www/ilias-data/config/client.ini.php.template
 COPY ilServer.properties /var/www/ilias-data/config/ilServer.properties.template
+COPY minimal-config.json /var/www/ilias-data/config/minimal-config.json.template
 COPY ABS-custom.variables.less /var/www/ilias/Customizing/global/skin/ABS/
 
 # Expose PHP-FPM port
