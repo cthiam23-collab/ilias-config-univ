@@ -101,6 +101,10 @@ All variables are in `.env` — set them in Coolify UI under your resource setti
 | `ILIAS_SAML_ATTR_FIRSTNAME` | `givenName` | SAML attribute → first name |
 | `ILIAS_SAML_ATTR_LASTNAME` | `familyName` | SAML attribute → last name |
 | `ILIAS_SAML_ATTR_EMAIL` | `email` | SAML attribute → email |
+| `PHP_MAX_EXECUTION_TIME` | `600` | PHP max execution time (seconds) |
+| `PHP_MEMORY_LIMIT` | `512M` | PHP memory limit |
+| `PHP_UPLOAD_MAX_FILESIZE` | `256M` | PHP max upload file size |
+| `PHP_POST_MAX_SIZE` | `256M` | PHP max POST size |
 
 ## Post-Deploy Checklist
 
