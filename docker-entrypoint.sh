@@ -328,8 +328,8 @@ cat > "$CONFIG_DIR/ilServer.properties" << RPC
 [Server]
 IpAddress = $(env_val ILIAS_RPC_HOST 127.0.0.1)
 Port = $(env_val ILIAS_RPC_PORT 11111)
-IndexPath = /opt/ilias-data/index
-LogFile = /opt/ilias-data/logs/ilServer.log
+IndexPath = /var/www/ilias-data/index
+LogFile = /var/www/ilias-data/logs/ilServer.log
 LogLevel = WARN
 NumThreads = 1
 RamBufferSize = 256

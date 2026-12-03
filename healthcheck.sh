@@ -6,8 +6,8 @@
 #!/bin/sh
 set -e
 
-# Check if PHP-FPM is running
-if ! php-fpm --test 2>/dev/null; then
+# Check if PHP-FPM process is running (Alpine: php-fpm8.3 or php-fpm)
+if ! pgrep -f "php-fpm" >/dev/null 2>&1; then
     exit 1
 fi
 
