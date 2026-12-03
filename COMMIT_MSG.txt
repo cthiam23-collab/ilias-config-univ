@@ -1,11 +1,8 @@
-ILIAS setup fixes: REST bridge, MySQL 8.0 query cache, RPC volume path, cron entrypoint, env expansion
+Cross-file consistency fixes
 
-- Add ilias-rest-bridge-jwt.php (Supabase JWT Bearer or X-Api-Key auth)
-- Remove deprecated MySQL 8.0 query-cache-type/size flags
-- Fix RPC volume mount path (/opt/ -> /var/www/ilias-data)
-- Fix cron entrypoint: use crond directly instead of OpenRC apk/rc-service
-- Add gettext (envsubst) to Dockerfile for env var expansion in templates
-- Expand minimal-config.json.template via envsubst at runtime
-- Update client.ini.php template in entrypoint with full static settings
-- Use wget instead of curl in coolify.json healthcheck
-- Clean up stray files in outer repo
+- ILIAS_ADMIN_PASSWORD now matches .env (AbsUniRoot2025!) instead of ILIAS_SETUP_PASS
+- Wired REST Bridge into Dockerfile (copy to /var/www/ilias/) and nginx-ilias.conf (location block)
+- Added ILIAS_REST_API_KEY to .env and docker-compose.yml
+- Fixed PHP-FPM socket path: Alpine FPM now listens on /run/php/php-fpm.sock matching nginx
+- Removed unexpanded ${PHP_VALUE_*} vars from nginx-ilias.conf (hardcoded defaults)
+- Fixed ilServer.properties paths: /opt/ilias-data/ -> /var/www/ilias-data/

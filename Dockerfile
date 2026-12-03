@@ -120,10 +120,17 @@ COPY ilias.ini.php /var/www/ilias-data/config/ilias.ini.php.template
 COPY client.ini.php /var/www/ilias-data/config/client.ini.php.template
 COPY ilServer.properties /var/www/ilias-data/config/ilServer.properties.template
 COPY minimal-config.json /var/www/ilias-data/config/minimal-config.json.template
+COPY ilias-rest-bridge-jwt.php /var/www/ilias/ilias-rest-bridge-jwt.php
 COPY ABS-custom.variables.less /var/www/ilias/Customizing/global/skin/ABS/
 
-# Expose PHP-FPM port
-RUN mkdir -p /var/run/php && chown www-data:www-data /var/run/php
+# Configure PHP-FPM to listen on Unix socket for nginx
+RUN sed -i 's|^listen = .*|listen = /run/php/php-fpm.sock|' /usr/local/etc/php-fpm.d/www.conf && \
+    sed -i 's|^;listen.owner = .*|listen.owner = www-data|' /usr/local/etc/php-fpm.d/www.conf && \
+    sed -i 's|^;listen.group = .*|listen.group = www-data|' /usr/local/etc/php-fpm.d/www.conf && \
+    sed -i 's|^;listen.mode = .*|listen.mode = 0660|' /usr/local/etc/php-fpm.d/www.conf && \
+    sed -i 's|^user = .*|user = www-data|' /usr/local/etc/php-fpm.d/www.conf && \
+    sed -i 's|^group = .*|group = www-data|' /usr/local/etc/php-fpm.d/www.conf && \
+    mkdir -p /run/php && chown www-data:www-data /run/php
 
 # Health check (verify PHP-FPM process is running)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \

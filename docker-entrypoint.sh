@@ -420,7 +420,7 @@ else
     # 5a. Create cron user (ILIAS CLI requires a dedicated cron user)
     # ------------------------------------------------------------------
     echo "[entrypoint] Creating cron user..."
-    ILIAS_ADMIN_PASSWORD="${ILIAS_SETUP_PASS:-AbsUni2025Setup!}"
+    ILIAS_ADMIN_PASSWORD="${ILIAS_ADMIN_PASSWORD:-AbsUniRoot2025!}"
     /usr/local/bin/php /var/www/ilias/cli/user-admin.php \
         create cron_user "Cron Service" "" "cron@ecampus.abs-univ.com" \
         --password="${ILIAS_ADMIN_PASSWORD}" \
