@@ -1,8 +1,0 @@
-Cross-file consistency fixes
-
-- ILIAS_ADMIN_PASSWORD now matches .env (AbsUniRoot2025!) instead of ILIAS_SETUP_PASS
-- Wired REST Bridge into Dockerfile (copy to /var/www/ilias/) and nginx-ilias.conf (location block)
-- Added ILIAS_REST_API_KEY to .env and docker-compose.yml
-- Fixed PHP-FPM socket path: Alpine FPM now listens on /run/php/php-fpm.sock matching nginx
-- Removed unexpanded ${PHP_VALUE_*} vars from nginx-ilias.conf (hardcoded defaults)
-- Fixed ilServer.properties paths: /opt/ilias-data/ -> /var/www/ilias-data/

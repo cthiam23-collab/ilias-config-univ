@@ -93,6 +93,14 @@ All variables are in `.env` — set them in Coolify UI under your resource setti
 | `ILIAS_LOG_LEVEL` | `WARNING` | Log level (DEBUG/INFO/WARNING) |
 | `ILIAS_SETUP_PASS` | `AbsUni2025Setup!` | ILIAS setup/installation password |
 | `ILIAS_REST_API_KEY` | `AbsUniRestBridge2025!xK9mPq` | REST Bridge API key (server-to-server calls) |
+| `ILIAS_SAML_ENABLED` | `0` | Enable SAML SSO (`0` or `1`) |
+| `ILIAS_SAML_IDP_ENTITY_ID` | — | Supabase SAML entity ID |
+| `ILIAS_SAML_IDP_SSO_LOGIN_URL` | — | Supabase SAML SSO login URL |
+| `ILIAS_SAML_IDP_X509_CERT` | — | Supabase X.509 signing certificate |
+| `ILIAS_SAML_ATTR_LOGIN` | `uid` | SAML attribute → ILIAS login |
+| `ILIAS_SAML_ATTR_FIRSTNAME` | `givenName` | SAML attribute → first name |
+| `ILIAS_SAML_ATTR_LASTNAME` | `familyName` | SAML attribute → last name |
+| `ILIAS_SAML_ATTR_EMAIL` | `email` | SAML attribute → email |
 
 ## Post-Deploy Checklist
 

@@ -88,6 +88,7 @@ ecampus.abs-univ.com (HTTPS)
 | `.env` | Environment variables template |
 | `healthcheck.sh` | Container health check script |
 | `ilias-rest-bridge-jwt.php` | JWT-authenticated REST bridge for Supabase |
+| `SAML-SETUP.md` | SAML SSO configuration guide (Supabase IdP) |
 
 ---
 

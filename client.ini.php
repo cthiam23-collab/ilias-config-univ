@@ -104,7 +104,8 @@ sso_group_researcher = "cn=researchers,ou=groups,dc=abs-univ,dc=com"
 sso_group_eassistant = "cn=e-assistants,ou=groups,dc=abs-univ,dc=com"
 
 [saml]
-; SAML SP configuration — swap sso_enabled = "1" and fill IdP metadata when ready
+; SAML SP configuration — set ILIAS_SAML_ENABLED=1 and fill IdP metadata when ready
+; These values can be overridden via environment variables (see .env / docker-entrypoint.sh)
 saml_enabled = "0"
 saml_idp_entity_id = "https://supabase.com/guest/project/YOUR_PROJECT_ID"
 saml_idp_sso_login_url = "https://YOUR_PROJECT_ID.supabase.co/auth/v1/saml"
@@ -124,6 +125,8 @@ saml_attribute_map_email = "email"
 ; NOTE: These attribute names must match what Supabase IdP sends in SAML assertions.
 ; Supabase commonly sends: givenName, familyName, email, uid. Adjust if your IdP uses
 ; different names (e.g., firstName, lastName, user.email).
+saml_create_users = "1"
+saml_update_user_attributes = "1"
 saml_create_users = "1"
 saml_update_user_attributes = "1"
 
