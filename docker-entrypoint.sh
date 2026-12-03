@@ -458,9 +458,9 @@ fi
 if [ "$(env_val ILIAS_MAINTENANCE_MODE 0)" = "1" ]; then
     echo "[entrypoint] Maintenance mode ENABLED"
     mkdir -p /var/www/ilias/Customizing/global
-    cat > /var/www/ilias/Customizing/global/README << 'EOF'
+    cat > /var/www/ilias/Customizing/global/README << EOF
 ; Maintenance Mode
-; eCampus is currently under maintenance. Try again later.
+; $(env_val ILIAS_MAINTENANCE_MSG "eCampus is under maintenance. Try again later.")
 EOF
 fi
 
@@ -471,6 +471,33 @@ fi
 # ------------------------------------------------------------------
 echo "[entrypoint] RPC config generated at $CONFIG_DIR/ilServer.properties"
 echo "[entrypoint] ilias-rpc container will start the Java server."
+
+# ------------------------------------------------------------------
+# 7. Apply PHP-FPM settings from environment variables
+# ------------------------------------------------------------------
+echo "[entrypoint] Applying PHP-FPM settings..."
+PHP_FPM_CONF="/usr/local/etc/php-fpm.d/www.conf"
+if [ -f "$PHP_FPM_CONF" ]; then
+    MEMORY_LIMIT="$(env_val PHP_MEMORY_LIMIT 512M)"
+    UPLOAD_MAX="$(env_val PHP_UPLOAD_MAX_FILESIZE 256M)"
+    POST_MAX="$(env_val PHP_POST_MAX_SIZE 256M)"
+    MAX_EXEC="$(env_val PHP_MAX_EXECUTION_TIME 600)"
+    for setting in memory_limit upload_max_filesize post_max_size max_execution_time; do
+        case "$setting" in
+            memory_limit) val="$MEMORY_LIMIT" ;;
+            upload_max_filesize) val="$UPLOAD_MAX" ;;
+            post_max_size) val="$POST_MAX" ;;
+            max_execution_time) val="$MAX_EXEC" ;;
+        esac
+        key="php_admin_value[$setting]"
+        if grep -q "^${key}=" "$PHP_FPM_CONF" 2>/dev/null; then
+            sed -i "s|^${key}=.*|${key} = ${val}|" "$PHP_FPM_CONF"
+        else
+            echo "${key} = ${val}" >> "$PHP_FPM_CONF"
+        fi
+    done
+    echo "[entrypoint] PHP-FPM settings applied: memory=$MEMORY_LIMIT, upload=$UPLOAD_MAX"
+fi
 
 echo "[entrypoint] Configuration complete. Starting PHP-FPM..."
 exec "$@"

@@ -41,25 +41,24 @@ This package contains all configuration files needed to set up ILIAS (Open Sourc
 
 ```
 ecampus.abs-univ.com (HTTPS)
-├── Apache 2.4 (Web Server)
-│   ├── SSL/TLS (Let's Encrypt / Commercial cert)
-│   └── mod_php / PHP-FPM (PHP 8.4+)
-├── MariaDB 10.6+ (Database: ilias_abs)
-├── ILIAS 11.x (Application)
-│   ├── ilias.ini.php (Global config)
-│   ├── client.ini.php (Client config: "abs")
-│   ├── PHP settings (php.ini)
-│   └── .htaccess (Rewrites + security)
-├── Java RPC Server (Lucene search + PDF)
-│   └── ilServer.properties
-├── Cron System (Scheduled tasks)
-│   ├── ilias-cron.service (systemd)
-│   └── ilias-crontab (fallback)
-└── Data Storage
-    ├── /var/www/ilias-data/ (files, uploads, cache)
-    ├── /var/log/ilias/ (logs)
-    └── /var/www/ilias-data/index/ (search index)
+└── Docker / Coolify (Web Server)
+    ├── nginx 1.25 (Reverse Proxy + PHP-FPM)
+    │   └── PHP-FPM 8.3 (Application)
+    ├── MySQL 8.0+ (Database: ilias_abs)
+    ├── ILIAS 11.x (Application)
+    │   ├── client.ini.php (Client conf)
+    │   ├── minimal-config.json (Setup conf)
+    │   └── ilServer.properties (RPC conf)
+    └── MailHog / External SMTP (Email)
 ```
+
+> **📋 Two Deployment Options**
+>
+> This repository supports two deployment methods:
+> - **Docker / Coolify** — `docker-compose.yml`, `Dockerfile`, `nginx-ilias.conf`, `.env` (recommended)
+> - **Bare-metal / Apache** — `apache-virtualhost.conf`, `ilias-cron.service`, `ilias-rpc.service`, `README-SETUP.md` steps (alternative)
+>
+> The architecture diagram above shows the **Docker / Coolify** stack. The bare-metal Apache setup uses Apache 2.4 + PHP-FPM + MariaDB 10.6+ per the installation steps below.
 
 ---
 
@@ -70,9 +69,10 @@ ecampus.abs-univ.com (HTTPS)
 | `ilias.ini.php` | Main ILIAS global configuration |
 | `client.ini.php` | Client-specific settings (ABS University) |
 | `minimal-config.json` | CLI setup configuration (database, admin, etc.) |
-| `php.ini` | PHP configuration optimized for ILIAS |
 | `ilServer.properties` | Java RPC server for Lucene search & PDF |
 | `apache-virtualhost.conf` | Apache VirtualHost (HTTP + HTTPS) |
+| `nginx-ilias.conf` | Nginx site config for Docker (PHP-FPM proxy) |
+| `nginx.conf` | Base nginx configuration |
 | `.htaccess` | Web server security, rewrites, caching |
 | `ilias-setup-roles.sql` | SQL for roles, users, courses, categories |
 | `ilias-cron.service` | systemd service for cron jobs |
@@ -82,6 +82,12 @@ ecampus.abs-univ.com (HTTPS)
 | `ABS-custom.variables.less` | Custom ABS University skin colors |
 | `ilias.env` | Environment variables |
 | `README-SETUP.md` | This file |
+| `README-COOLIFY.md` | Coolify deployment guide |
+| `docker-compose.yml` | Docker Compose service definitions |
+| `Dockerfile` | Docker image build instructions |
+| `.env` | Environment variables template |
+| `healthcheck.sh` | Container health check script |
+| `ilias-rest-bridge-jwt.php` | JWT-authenticated REST bridge for Supabase |
 
 ---
 

@@ -121,6 +121,9 @@ saml_attribute_map_login = "uid"
 saml_attribute_map_firstname = "givenName"
 saml_attribute_map_lastname = "familyName"
 saml_attribute_map_email = "email"
+; NOTE: These attribute names must match what Supabase IdP sends in SAML assertions.
+; Supabase commonly sends: givenName, familyName, email, uid. Adjust if your IdP uses
+; different names (e.g., firstName, lastName, user.email).
 saml_create_users = "1"
 saml_update_user_attributes = "1"
 

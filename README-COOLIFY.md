@@ -91,6 +91,8 @@ All variables are in `.env` — set them in Coolify UI under your resource setti
 | `ILIAS_BOUNCE_ADDRESS` | `bounce@ecampus.abs-univ.com` | Bounce handler |
 | `ILIAS_MAINTENANCE_MODE` | `0` | Enable maintenance (`1` or `0`) |
 | `ILIAS_LOG_LEVEL` | `WARNING` | Log level (DEBUG/INFO/WARNING) |
+| `ILIAS_SETUP_PASS` | `AbsUni2025Setup!` | ILIAS setup/installation password |
+| `ILIAS_REST_API_KEY` | `AbsUniRestBridge2025!xK9mPq` | REST Bridge API key (server-to-server calls) |
 
 ## Post-Deploy Checklist
 
