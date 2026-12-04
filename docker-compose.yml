@@ -243,6 +243,46 @@ services:
           cpus: "0.1"
           memory: 64M
 
+  # -----------------------------------------------------------------------
+  # Automated Backups (Daily MySQL + Data Directory)
+  # -----------------------------------------------------------------------
+  ilias-backup:
+    image: alpine:3.20
+    container_name: ilias-backup
+    restart: unless-stopped
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=ilias_abs
+      - MYSQL_USER=ilias_abs
+      - MYSQL_PASSWORD=${ILIAS_DB_PASSWORD}
+      - BACKUP_DIR=/backups
+      - DATA_DIR=/var/www/ilias-data
+      - DB_DUMP_FILE=ilias_db_$(date +\%Y\%m\%d_\%H\%M\%S).sql.gz
+      - DATA_TAR_FILE=ilias_data_$(date +\%Y\%m\%d_\%H\%M\%S).tar.gz
+      - MAX_BACKUPS=7
+    volumes:
+      - ilias-mysql-data:/var/lib/mysql:ro
+      - ilias-data-data:/var/www/ilias-data:ro
+      - ilias-backups:/backups
+    entrypoint: >
+      sh -c "
+        apk add --no-cache mysql-client gzip tar cron &&
+        echo '0 3 * * * mysqldump -u root -p\"\$$MYSQL_ROOT_PASSWORD\" \$$MYSQL_DATABASE | gzip > /backups/\$$DB_DUMP_FILE' > /etc/crontabs/root &&
+        echo '0 4 * * * tar czf /backups/\$$DATA_TAR_FILE -C /var/www ilias-data' >> /etc/crontabs/root &&
+        echo '0 5 * * * find /backups -type f -mtime +\$$MAX_BACKUPS -delete' >> /etc/crontabs/root &&
+        crond -f -l 2
+      "
+    networks:
+      - ilias-network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+
 # -----------------------------------------------------------------------
 # Volumes
 # -----------------------------------------------------------------------
@@ -282,6 +322,11 @@ volumes:
     driver_opts:
       type: bind
       device: /var/lib/coolify/volumes/ilias/config
+  ilias-backups:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias/backups
 
 # -----------------------------------------------------------------------
 # Networks
