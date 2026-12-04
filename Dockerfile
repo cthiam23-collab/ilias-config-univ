@@ -115,6 +115,13 @@ WORKDIR /var/www/ilias
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+# Copy healthcheck script
+COPY healthcheck.sh /healthcheck.sh
+RUN chmod +x /healthcheck.sh
+
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=60s \
+    CMD-SHELL "/healthcheck.sh"
+
 # Copy configuration templates
 COPY ilias.ini.php /var/www/ilias-data/config/ilias.ini.php.template
 COPY client.ini.php /var/www/ilias-data/config/client.ini.php.template

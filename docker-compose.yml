@@ -76,6 +76,12 @@ services:
       - ilias-app-data:/var/www/ilias
       - ilias-data-data:/var/www/ilias-data
       - ilias-config:/var/www/ilias-data/config
+    healthcheck:
+      test: [ "CMD-SHELL", "/healthcheck.sh" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     networks:
       - ilias-network
       - coolify-traefik
