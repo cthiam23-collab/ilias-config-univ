@@ -34,7 +34,6 @@ component	module	slot	plugin	source	ref	owner
 # empty plugin list, and every row here is code an image update can break.
 #
 # Worked examples - uncomment only after confirming the plugin declares ILIAS 11:
-# Upstream ILIAS test plugin; this is the row sync-plugins.sh was exercised with.
 #Services	Repository	RepositoryObject	TestRepositoryObject	https://github.com/ILIAS-eLearning/TestRepositoryObject.git	release_11	e-learning
-#Services	UIComponent	UserInterfaceHook	AIChat	https://github.com/surlabs/AIChatForILIAS.git	release_11	e-learning
+#Services	UIComponent	UserInterfaceHook	AIChat	https://github.com/surlabs/AIChatForILIAS.git	2519056a8dd6f6304ec135c16db858582905bb40	e-learning
 #Services	UIComponent	UserInterfaceHook	UIExamples	https://github.com/ILIAS-eLearning/UIExamples.git	v11.4	e-learning

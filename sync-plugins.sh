@@ -262,17 +262,31 @@ obtain_source() {
         http*|git@*|ssh://*)
             cache="${CACHE_DIR}/${plugin}"
             mkdir -p "$CACHE_DIR"
-            if [ -d "${cache}/.git" ]; then
-                note "${plugin}: updating cached clone to ${ref}"
-                git -C "$cache" fetch --depth 1 origin "$ref" >/dev/null 2>&1 \
-                    || die "git fetch failed for ${plugin} (${ref})"
-                git -C "$cache" checkout -q FETCH_HEAD || die "git checkout failed for ${plugin} (${ref})"
-            else
-                rm -rf "$cache"
-                note "${plugin}: cloning ${source} at ${ref}"
-                git clone --depth 1 --branch "$ref" "$source" "$cache" >/dev/null 2>&1 \
-                    || die "git clone failed for ${plugin} (${source} ${ref})"
-            fi
+            # A pinned commit (a hex SHA) must not use `clone --branch`, which only
+            # accepts branches/tags. Init an empty repo and fetch the exact SHA so
+            # the installed tree cannot drift when a branch moves.
+            case "$ref" in
+                [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*)
+                    rm -rf "$cache"
+                    mkdir -p "$cache"
+                    note "${plugin}: initializing repository for pinned commit ${ref}"
+                    git -C "$cache" init -q || die "git init failed for ${plugin}"
+                    git -C "$cache" remote add origin "$source" || die "git remote add failed for ${plugin}"
+                    git -C "$cache" fetch --depth 1 origin "$ref" >/dev/null 2>&1                         || die "git fetch failed for ${plugin} (${ref})"
+                    git -C "$cache" checkout -q FETCH_HEAD || die "git checkout failed for ${plugin} (${ref})"
+                    ;;
+                *)
+                    if [ -d "${cache}/.git" ]; then
+                        note "${plugin}: updating cached clone to ${ref}"
+                        git -C "$cache" fetch --depth 1 origin "$ref" >/dev/null 2>&1                             || die "git fetch failed for ${plugin} (${ref})"
+                        git -C "$cache" checkout -q FETCH_HEAD || die "git checkout failed for ${plugin} (${ref})"
+                    else
+                        rm -rf "$cache"
+                        note "${plugin}: cloning ${source} at ${ref}"
+                        git clone --depth 1 --branch "$ref" "$source" "$cache" >/dev/null 2>&1                             || die "git clone failed for ${plugin} (${source} ${ref})"
+                    fi
+                    ;;
+            esac
             SOURCE_DIR="$cache"
             ;;
         *)
