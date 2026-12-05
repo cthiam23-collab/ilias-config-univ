@@ -29,6 +29,7 @@
 #   sync-plugins.sh --apply
 # See README.md in this folder for the whole procedure, including activation.
 component	module	slot	plugin	source	ref	owner
+Services	Repository	RepositoryObject	TestRepositoryObject	https://github.com/ILIAS-eLearning/TestRepositoryObject.git	release_11	e-learning
 
 # Nothing is listed by default. ECAMPUS-ADMIN-CONFIG.md section 19.6 targets an
 # empty plugin list, and every row here is code an image update can break.
