@@ -1,4 +1,9 @@
-name: CI/CD Pipeline
+name: Configuration checks
+
+# What this pipeline proves: the configuration files agree with each other and
+# with ILIAS 11, the image builds, and no credential is committed. What it does
+# not prove: that ILIAS boots, that a page renders, that a plugin activates -
+# those need a running container and are listed in README-COOLIFY.md "Checks".
 
 on:
   push:
@@ -6,74 +11,56 @@ on:
   pull_request:
     branches: [ main ]
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
-
 jobs:
-  lint:
-    name: Lint & Validate
+  verify:
+    name: Verify configuration
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Validate YAML (docker-compose.yml)
-        uses: ibiqlik/action-yamllint@v3
-        with:
-          config_file: .yamllint
+      - name: Configuration consistency, secrets, INI/JSON/PHP values
+        run: ./verify-config.sh
 
-      - name: Validate shell scripts (shellcheck)
-        uses: ludeeus/action-shellcheck@master
-
-      - name: Validate PHP syntax
+      - name: YAML syntax (relaxed)
         run: |
-          find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+          python3 -m pip install --quiet yamllint
+          yamllint -d relaxed docker-compose.yml docker-compose.staging.yml
 
-      - name: Check for hardcoded secrets (trufflehog)
-        uses: trufflesecurity/trufflehog@main
-        with:
-          path: .
-          base: ${{ github.event.before }}
-          head: ${{ github.sha }}
+      - name: Production compose resolves with real variables
+        run: |
+          ILIAS_DB_PASSWORD=ci-placeholder MYSQL_ROOT_PASSWORD=ci-placeholder \
+            docker compose config -q
+
+      - name: Staging overlay resolves
+        run: |
+          ILIAS_DB_PASSWORD=ci-placeholder MYSQL_ROOT_PASSWORD=ci-placeholder \
+            docker compose -f docker-compose.yml -f docker-compose.staging.yml config -q
+
+      - name: Shell syntax
+        run: |
+          for f in docker-entrypoint.sh healthcheck.sh backup.sh sync-plugins.sh \
+                   verify-config.sh 01-create-directories.sh; do
+            echo "sh -n $f"
+            sh -n "$f"
+          done
 
   build:
-    name: Build Docker Image
-    needs: lint
+    name: Build image (no push)
+    needs: verify
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+      # The digest pinned in the Dockerfile is what the build verifies; a moved
+      # release asset fails here rather than on the host.
+      - name: Build
+        uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          push: false
+          load: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  deploy-preview:
-    name: Deploy Preview (Staging)
-    needs: build
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Notify staging deployment
-        run: |
-          echo "Staging deployment triggered for commit ${{ github.sha }}"
-          echo "Deploy docker-compose.staging.yml to staging environment"

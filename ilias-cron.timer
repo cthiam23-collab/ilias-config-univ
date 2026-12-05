@@ -1,0 +1,15 @@
+# ===========================================================================
+# ILIAS cron timer - five minutes, the cadence ECAMPUS-ADMIN-CONFIG.md
+# section 8 targets. Per-job schedules decide which jobs are due at a tick.
+# ===========================================================================
+[Unit]
+Description=Run ILIAS cron jobs every five minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=ilias-cron.service
+
+[Install]
+WantedBy=timers.target

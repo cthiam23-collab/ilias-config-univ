@@ -31,7 +31,7 @@ This package contains all configuration files needed to set up ILIAS (Open Sourc
 - ✅ **Media**: Video, audio, PDF generation
 - ✅ **Communication**: Internal mail, notifications, news
 - ✅ **Security**: HTTPS, GDPR compliance, account lockout, CAPTCHA
-- ✅ **Search**: Lucene full-text search
+- ✅ **Search**: off until a contract exists (ECAMPUS-ADMIN-CONFIG.md §18.1); ILIAS 11 has no Lucene
 - ✅ **Backup & export**: XML, SCORM, IMS formats
 - ✅ **Admin roles**: Root Administrator + Co-Administrator
 
@@ -48,15 +48,15 @@ ecampus.abs-univ.com (HTTPS)
     ├── ILIAS 11.x (Application)
     │   ├── client.ini.php (Client conf)
     │   ├── minimal-config.json (Setup conf)
-    │   └── ilServer.properties (RPC conf)
-    └── MailHog / External SMTP (Email)
+    │   └── minimal-config.json (setup conf)
+    └── External SMTP relay (Email)
 ```
 
 > **📋 Two Deployment Options**
 >
 > This repository supports two deployment methods:
 > - **Docker / Coolify** — `docker-compose.yml`, `Dockerfile`, `nginx-ilias.conf`, `.env` (recommended)
-> - **Bare-metal / Apache** — `apache-virtualhost.conf`, `ilias-cron.service`, `ilias-rpc.service`, `README-SETUP.md` steps (alternative)
+> - **Bare-metal / Apache** — `apache-virtualhost.conf`, `ilias-cron.service` + `ilias-cron.timer`, `01-create-directories.sh`, `README-SETUP.md` steps (alternative)
 >
 > The architecture diagram above shows the **Docker / Coolify** stack. The bare-metal Apache setup uses Apache 2.4 + PHP-FPM + MariaDB 10.6+ per the installation steps below.
 
@@ -69,7 +69,9 @@ ecampus.abs-univ.com (HTTPS)
 | `ilias.ini.php` | Main ILIAS global configuration |
 | `client.ini.php` | Client-specific settings (ABS University) |
 | `minimal-config.json` | CLI setup configuration (database, admin, etc.) |
-| `ilServer.properties` | Java RPC server for Lucene search & PDF |
+| `plugins/plugins.tsv` | Plugin manifest: slot path, source, pinned ref, owner |
+| `sync-plugins.sh` | `--check` / `--apply` / `--status` for the plugin manifest |
+| `backup.sh` | Database + both data trees, verified and rotated |
 | `apache-virtualhost.conf` | Apache VirtualHost (HTTP + HTTPS) |
 | `nginx-ilias.conf` | Nginx site config for Docker (PHP-FPM proxy) |
 | `nginx.conf` | Base nginx configuration |
@@ -77,7 +79,7 @@ ecampus.abs-univ.com (HTTPS)
 | `ilias-setup-roles.sql` | SQL for roles, users, courses, categories |
 | `ilias-cron.service` | systemd service for cron jobs |
 | `ilias-crontab` | Fallback crontab configuration |
-| `ilias-rpc.service` | systemd service for Java RPC server |
+| `ilias-cron.timer` | five-minute timer that drives `ilias-cron.service` |
 | `01-create-directories.sh` | Directory creation script |
 | `ABS-custom.variables.less` | Custom ABS University skin colors |
 | `ilias.env` | Environment variables |
@@ -195,34 +197,44 @@ cp ilias-setup/.htaccess /var/www/ilias/public/
 ### Step 6: Run ILIAS Setup
 
 ```bash
-# Copy minimal-config.json to a secure location
+# Copy the setup configuration outside the docroot and fill its ${...} placeholders
 cp ilias-setup/minimal-config.json /var/www/config/ilias.json
+chmod 600 /var/www/config/ilias.json
 
-# Run CLI setup
-sudo -u www-data php /var/www/ilias/cli/setup.php --config /var/www/config/ilias.json
+# ILIAS 11's install takes the configuration file as a positional argument.
+# There is no --setup/--config form: 'cli/setup.php --help' lists the commands
+# (install, update, status, build, achieve, migrate).
+sudo -u www-data php /var/www/ilias/cli/setup.php install /var/www/config/ilias.json --yes
 ```
 
-### Step 7: Run SQL for Roles & Users
+The configuration file stays outside the docroot and is kept for later updates.
+Mail, languages, logging levels and the rest of the sheet are panel settings, not
+setup fields.
+
+### Step 7: Do not run the roles SQL
+
+`ilias-setup-roles.sql` does not match ILIAS 11 (it writes `password` and
+`auth_method`, where ILIAS has `passwd` and `auth_mode`, and its hashes are
+placeholders). It is kept for reference only and carries a DO-NOT-RUN banner.
+
+Roles, categories and accounts are created in the panel, or with
+`apply-ecampus-coadmin.sh --accounts` from the operations repository. That script
+re-reads every account it creates; this SQL file never did.
+
+### Step 8: Configure Cron
 
 ```bash
-# After ILIAS installation completes, run the roles SQL
-mysql -u root -p ilias_abs < ilias-setup/ilias-setup-roles.sql
-```
+# Install the timer and service (five-minute cadence, sheet §8)
+cp ilias-setup/ilias-cron.service ilias-setup/ilias-cron.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now ilias-cron.timer
+systemctl list-timers ilias-cron.timer
 
-### Step 8: Configure Cron & RPC
-
-```bash
-# Install cron service
-cp ilias-setup/ilias-cron.service /etc/systemd/system/
-systemctl enable --now ilias-cron
-
-# Install RPC service
-cp ilias-setup/ilias-rpc.service /etc/systemd/system/
-systemctl enable --now ilias-rpc
-
-# Or use crontab instead of systemd:
+# Or use the crontab instead of systemd, never both:
 # crontab -u www-data ilias-setup/ilias-crontab
 ```
+
+ILIAS 11 has no Java RPC server, so there is no second service to install.
 
 ### Step 9: Configure SSL & Restart
 
@@ -241,10 +253,16 @@ systemctl restart apache2
 
 ### Pre-configured Accounts
 
-| Login | Password | Role | Email |
-|-------|----------|------|-------|
-| `root` | `AbsUniRoot2025!` | Root Administrator (full access) | root@ecampus.abs-univ.com |
-| `coadmin` | `AbsUniCoadmin2025!` | Co-Administrator (extended admin) | coadmin@ecampus.abs-univ.com |
+No password is stored in this repository. ILIAS creates its root account during
+setup and forces a password change at the first login; every other account is
+created deliberately, with a password file on the host that is never committed
+(`ecampus-accounts.tsv` and `apply-ecampus-coadmin.sh --accounts` in the
+operations repository, ECAMPUS-ADMIN-CONFIG.md §2).
+
+| Login | Role | Email |
+|-------|------|-------|
+| `root` | Root Administrator (full access) | root@abs-univ.com |
+| `coadmin` | Co-Administrator (extended admin, no client deletion) | admin@abs-univ.com |
 
 ### Default Roles
 
@@ -271,12 +289,13 @@ After installation, log in as `root` and visit **Administration → General Sett
 - **Cron Jobs tab**: Verify cron jobs are scheduled
 - **Security tab**: Review password policy and session settings
 
-### 2. Configure Java RPC Server
+### 2. Search and PDF rendering
 
-In **Administration → General Settings → Server → Java Server**:
-1. Click "Create Configuration File"
-2. Verify the settings match `ilServer.properties`
-3. Restart the RPC service: `systemctl restart ilias-rpc`
+ILIAS 11 has no Java RPC server and no Lucene index, so there is nothing to
+configure here: search stays off (ECAMPUS-ADMIN-CONFIG.md §18.1) and PDF output
+uses the image's renderer configured under *Server → PDF Configuration*.
+Generating one certificate is the only honest check of the renderer — an empty
+PDF is the only symptom of a wrong path.
 
 ### 3. Set Up ABS University Skin
 
@@ -327,15 +346,18 @@ crontab -u www-data -e
 
 ### Cron Jobs Run by ILIAS
 
-| Job | Frequency | Purpose |
-|-----|-----------|---------|
-| Mail Queue | Every 10 min | Send pending internal emails |
-| Task Reminders | Daily | Send task deadline notifications |
-| Log Purge | Daily | Clean old log entries |
-| Temp Cleanup | Daily | Remove temporary files |
-| External Links | Weekly | Check broken external links |
-| Web Links | Weekly | Check broken web link collections |
-| Certificate Generation | On demand | Generate student certificates |
+ILIAS 11's CLI has exactly one scheduled entry point:
+
+```bash
+php /var/www/ilias/cli/cron.php run-jobs root abs
+```
+
+It runs every job that is due. The per-job frequencies (mail digest, log purge,
+temp cleanup, link checks) are set in *Administration → Cron Jobs* and stored in
+the database — they are not CLI subcommands, and a crontab that calls
+`send-mail` or `purge-log-files` fails silently at every tick. The cadence of the
+runner itself is five minutes (`ilias-cron.timer`, or the `ilias-cron` container
+in the compose stack). Run one runner, never both.
 
 ---
 
@@ -371,9 +393,12 @@ tar -czf /backups/ilias-data-$(date +%Y%m%d).tar.gz /var/www/ilias-data/
 mysqldump -u ilias_abs -p'ilias_pass' ilias_abs > /backups/ilias-db-$(date +%Y%m%d).sql
 
 # Backup config
+# client.ini.php lives inside the docroot in ILIAS 11 (public/data/<client>/),
+# and the uploaded files live outside it - a backup needs both.
 tar -czf /backups/ilias-config-$(date +%Y%m%d).tar.gz \
   /var/www/ilias/ilias.ini.php \
-  /var/www/ilias-data/client.ini.php \
+  /var/www/ilias/public/data \
+  /var/www/ilias-data \
   /etc/php/8.4/apache2/php.ini
 ```
 
@@ -383,27 +408,17 @@ tar -czf /backups/ilias-config-$(date +%Y%m%d).tar.gz \
 
 ### Common Issues
 
-#### Java RPC Server Won't Start
-```bash
-# Check Java installation
-java -version
-
-# Check RPC logs
-journalctl -u ilias-rpc -n 50
-
-# Verify ilServer.properties
-cat /var/www/ilias/Services/WebServices/RPC/lib/ilServer.properties
-```
-
-#### Lucene Search Not Working
-1. Verify RPC service is running: `systemctl status ilias-rpc`
-2. Check port 11111 is open: `netstat -tlnp | grep 11111`
-3. In ILIAS Admin: Server → Java Server → Test Connection
+#### Search Is Not Available
+That is the configured state: ILIAS 11 has no Lucene and the sheet keeps search
+off (§18.1). There is no RPC service to start and no port 11111 to open.
 
 #### Email Not Sending
-1. Test SMTP: `telnet smtp.abs-univ.com 587`
-2. Check mail logs: `tail -f /var/log/ilias/ilias.log`
-3. Verify credentials in `client.ini.php`
+1. Test the relay: `openssl s_client -connect smtp.abs-univ.com:587 -starttls smtp`
+2. Check the ILIAS log: `tail -f /var/log/ilias/ilias.log`
+3. Re-check the mail settings in **Administration → General Settings → Mail** —
+   they live in the database, not in `client.ini.php`.
+4. Check SPF/DKIM/DMARC for the sender domain in `dns/`; a rejected sender still
+   shows ILIAS reporting success.
 
 #### File Upload Fails
 1. Check `php.ini` upload limits: `upload_max_filesize`, `post_max_size`

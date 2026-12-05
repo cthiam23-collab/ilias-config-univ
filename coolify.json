@@ -18,9 +18,10 @@
   },
   "labels": {
     "traefik.enable": "true",
-    "traefik.http.routers.ilias.rule": "Host(`ecampus.abs-univ.com`)",
-    "traefik.http.routers.ilias.entrypoints": "websecure",
-    "traefik.http.routers.ilias.tls": "true",
-    "traefik.http.routers.ilias.tls.certresolver": "letsencrypt"
+    "traefik.http.routers.ilias-nginx.rule": "Host(`www.ecampus.abs-univ.com`)",
+    "traefik.http.routers.ilias-nginx.entrypoints": "websecure",
+    "traefik.http.routers.ilias-nginx.tls": "true",
+    "traefik.http.routers.ilias-nginx.tls.certresolver": "letsencrypt",
+    "traefik.http.services.ilias-nginx.loadbalancer.server.port": "8080"
   }
 }

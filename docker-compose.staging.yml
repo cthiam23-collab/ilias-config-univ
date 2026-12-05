@@ -1,7 +1,20 @@
 # ===========================================================================
-# Docker Compose - STAGING Environment
-# ILIAS eCampus - ABS University Business School
+# ILIAS eCampus - STAGING overlay
+# ---------------------------------------------------------------------------
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+#
+# `name:` gives the staging stack its own compose project, so Docker namespaces
+# its volumes and networks separately (ilias-staging_ilias-data, ...). Without
+# it, staging and production would share volumes and one would seed the other's
+# database.
+#
+# Secrets come from the same .env as production unless a staging .env is used:
+# pointing a staging deployment at the production database is the mistake this
+# comment exists to prevent, so run it with its own environment file:
+#   docker compose --env-file .env.staging -f ... up -d
 # ===========================================================================
+
+name: ilias-staging
 
 services:
   ilias-app:
@@ -9,50 +22,31 @@ services:
       file: docker-compose.yml
       service: ilias-app
     environment:
-      - ILIAS_DOMAIN=staging.ecampus.abs-univ.com
-      - ILIAS_PROTOCOL=https
-      - ILIAS_MAINTENANCE_MODE=0
-      - PHP_MAX_EXECUTION_TIME=300
-      - PHP_MEMORY_LIMIT=256M
-      - ILIAS_LOG_LEVEL=DEBUG
-      - ILIAS_ENABLE_LOG=1
-      - SESSION_HANDLER=redis
-      - SESSION_REDIS_HOST=ilias-redis
-      - OPCACHE_ENABLED=0
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1G
-        reservations:
-          cpus: "0.25"
-          memory: 256M
+      ILIAS_DOMAIN: staging.ecampus.abs-univ.com
+      ILIAS_CLIENT_DESCRIPTION: ABS eCampus STAGING
+      ILIAS_LOG_LEVEL: INFO
+      # Smaller host budget: staging is not sized for a term's traffic, and a
+      # staging database is a copy, not the record.
+      PHP_MEMORY_LIMIT: 512M
+      PHP_UPLOAD_MAX_FILESIZE: 100M
+      PHP_POST_MAX_SIZE: 110M
+      PHP_MAX_EXECUTION_TIME: 120
+      OPCACHE_ENABLED: 0
+      PHP_FPM_PM_MAX_CHILDREN: 6
+      PHP_FPM_PM_START_SERVERS: 2
+      PHP_FPM_PM_MIN_SPARE_SERVERS: 1
+      PHP_FPM_PM_MAX_SPARE_SERVERS: 2
 
   mysql:
     extends:
       file: docker-compose.yml
       service: mysql
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1G
-        reservations:
-          cpus: "0.25"
-          memory: 256M
-
-  ilias-rpc:
-    extends:
-      file: docker-compose.yml
-      service: ilias-rpc
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 512M
-        reservations:
-          cpus: "0.125"
-          memory: 128M
+    command:
+      - --character-set-server=utf8
+      - --collation-server=utf8_general_ci
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=50
+      - --default-time-zone=+00:00
 
   ilias-nginx:
     extends:
@@ -60,109 +54,42 @@ services:
       service: ilias-nginx
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.ilias-nginx.rule=Host(`staging.ecampus.abs-univ.com`)"
-      - "traefik.http.routers.ilias-nginx.entrypoints=websecure"
-      - "traefik.http.services.ilias-nginx.loadbalancer.server.port=8080"
-    deploy:
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 128M
-        reservations:
-          cpus: "0.05"
-          memory: 32M
+      - "traefik.http.routers.ilias-staging.rule=Host(`staging.ecampus.abs-univ.com`)"
+      - "traefik.http.routers.ilias-staging.entrypoints=websecure"
+      - "traefik.http.routers.ilias-staging.tls.certresolver=letsencrypt"
+      - "traefik.http.services.ilias-staging.loadbalancer.server.port=8080"
 
   ilias-redis:
     extends:
       file: docker-compose.yml
       service: ilias-redis
-    deploy:
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 256M
-        reservations:
-          cpus: "0.05"
-          memory: 64M
-
-  mailhog:
-    extends:
-      file: docker-compose.yml
-      service: mailhog
-    deploy:
-      resources:
-        limits:
-          cpus: "0.125"
-          memory: 64M
-        reservations:
-          cpus: "0.025"
-          memory: 32M
 
   ilias-cron:
     extends:
       file: docker-compose.yml
       service: ilias-cron
-    deploy:
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 128M
-        reservations:
-          cpus: "0.05"
-          memory: 32M
+    # A staging instance does not need the production cadence; every 15
+    # minutes keeps the jobs exercised without competing for CPU.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        echo "[cron] staging runner: every 900 s, client $${ILIAS_CLIENT_ID}"
+        while true; do
+          su-exec www-data php /var/www/ilias/cli/cron.php run-jobs root "$${ILIAS_CLIENT_ID}" || \
+            echo "[cron] run failed; retrying at the next tick"
+          sleep 900
+        done
 
-# -----------------------------------------------------------------------
-# Volumes (staging-specific paths)
-# -----------------------------------------------------------------------
-volumes:
-  ilias-app-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /var/lib/coolify/volumes/ilias-staging/app
-  ilias-data-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /var/lib/coolify/volumes/ilias-staging/data
-  ilias-mysql-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /var/lib/coolify/volumes/ilias-staging/mysql
-  ilias-mysql-logs:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias-staging/mysql-logs
-  ilias-nginx-cache:
-    driver: local
-  ilias-rpc-data:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias-staging/rpc
-  ilias-config:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias-staging/config
-  ilias-backups:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias-staging/backups
-  ilias-redis-data:
-    driver: local
+  ilias-backup:
+    extends:
+      file: docker-compose.yml
+      service: ilias-backup
 
-# -----------------------------------------------------------------------
-# Networks
-# -----------------------------------------------------------------------
+  # mailhog is not overridden here: it keeps the base file's `dev` profile, so
+  # staging does not start a mail catcher unless someone asks for it.
+
 networks:
-  ilias-network:
-    driver: bridge
   coolify-traefik:
     external: true

@@ -1,4 +1,21 @@
 -- ===========================================================================
+-- DO NOT RUN THIS FILE ON THE eCampus INSTALLATION.
+-- ---------------------------------------------------------------------------
+-- Kept for reference only. It was written against an assumed schema and does
+-- not match ILIAS 11:
+--   * ILIAS stores the password hash in `usr_data.passwd` and the
+--     authentication method in `usr_data.auth_mode`; this file writes
+--     `password` and `auth_method`, which are not columns.
+--   * The hash values are placeholders (`...HashPlaceholder`), not valid
+--     argon2id, so every account it creates could not log in.
+--   * It creates demo accounts (student, helpdesk, alumni, ...) that
+--     ECAMPUS-ADMIN-CONFIG.md section 2 does not list.
+--   * The root, cron and co-administrator accounts are created by ILIAS setup
+--     and by apply-ecampus-coadmin.sh --accounts, never by raw SQL.
+-- The roles, categories and courses below may still be useful as a starting
+-- point for a scratch instance; adapt the columns first.
+-- ===========================================================================
+-- ===========================================================================
 -- ILIAS Post-Setup Script - ABS University Business School
 -- Comprehensive role hierarchy, accounts, organization, courses, and tools
 -- Based on deep crawl of abs-univ.com — all 5 Licence + 16 Master programs

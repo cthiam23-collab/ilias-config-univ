@@ -28,12 +28,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
-$API_KEY = getenv('ILIAS_REST_API_KEY') ?: 'AbsUniRestBridge2025!xK9mPq';
+$API_KEY = getenv('ILIAS_REST_API_KEY');
 $DB_HOST = getenv('ILIAS_DB_HOST') ?: 'mysql';
 $DB_PORT = getenv('ILIAS_DB_PORT') ?: '3306';
 $DB_USER = getenv('ILIAS_DB_USER') ?: 'ilias_abs';
-$DB_PASS = getenv('ILIAS_DB_PASSWORD') ?: 'AbsUniDb2025!xK9mPq';
+$DB_PASS = getenv('ILIAS_DB_PASSWORD');
 $DB_NAME = getenv('ILIAS_DB_NAME') ?: 'ilias_abs';
+
+// Fail closed. A fallback key in a file that can end up inside a docroot is a
+// published credential; if the environment does not provide both values the
+// bridge refuses to answer instead of accepting a key from this repository.
+if ($API_KEY === false || $API_KEY === '' || $DB_PASS === false || $DB_PASS === '') {
+    http_response_code(503);
+    error_log('ilias-rest-bridge: ILIAS_REST_API_KEY and ILIAS_DB_PASSWORD must be set');
+    echo json_encode(['error' => 'REST bridge is not configured']);
+    exit;
+}
 $CLIENT_ID = 'abs';
 
 // ---------------------------------------------------------------------------

@@ -1,378 +1,277 @@
 # ===========================================================================
-# Docker Compose - ILIAS 11.x on Coolify (Ubuntu VPS)
+# ILIAS 11.4 - ABS University eCampus (Coolify / Docker Compose)
+# ---------------------------------------------------------------------------
+# Values that also appear in ECAMPUS-ADMIN-CONFIG.md section 7.1 are set here
+# with the sheet's numbers: memory 512M, upload 200M, post 210M, execution 120s,
+# max_input_vars 10000. The sheet wins over any number previously in this file.
+#
+# Architecture changes against the previous revision, each fixing a failure:
+#   * the application image contains the ILIAS code tree; the bind mount that
+#     covered /var/www/ilias with an empty host directory is gone, because it hid
+#     the code and left the container with no ILIAS at all;
+#   * nginx reaches PHP-FPM over TCP (ilias-app:9000). A unix socket in the app
+#     container is not visible to the nginx container, so the old configuration
+#     could not serve a single request;
+#   * plugins and skins live on their own volume (public/Customizing), so
+#     installing plugins and redeploying the image no longer conflict;
+#   * one cron runner runs ILIAS's own `cli/cron.php run-jobs`, every five
+#     minutes per sheet section 8. The invented subcommands (send-mail,
+#     purge-log-files, ...) do not exist in ILIAS 11;
+#   * the Java RPC container is gone: ILIAS 11 has no Lucene, the sheet keeps
+#     search off (section 18.1), and the jar path in the old command does not
+#     exist in an ILIAS 11 tree, so the container could only crash-loop.
+#
+# Secrets: no default password is provided anywhere. A missing
+# ILIAS_DB_PASSWORD or MYSQL_ROOT_PASSWORD stops the stack with a message
+# instead of starting it with a value from a repository.
 # ===========================================================================
-# Deploy to Coolify: copy this file to project root, Coolify auto-detects it
-# Or use Coolify's "Compose" deploy type and paste content
-# ===========================================================================
+
+name: ilias-ecampus
 
 services:
   # -----------------------------------------------------------------------
-  # ILIAS Application (PHP-FPM + Nginx)
+  # ILIAS application (PHP 8.3 FPM). No published port: nginx is the only
+  # container Traefik talks to.
   # -----------------------------------------------------------------------
   ilias-app:
     build:
       context: .
       dockerfile: Dockerfile
       args:
-        ILIAS_VERSION: "11.4"
-    image: ilias-abs:latest
-    container_name: ilias-app
+        ILIAS_VERSION: "${ILIAS_VERSION:-11.4}"
+        ILIAS_SHA256: "${ILIAS_SHA256:-018caf69504e4c1568176a8fd0bc20fa0ed2b8b2e66c7b3944f3451d2a2e7589}"
+    image: ilias-abs:${ILIAS_VERSION:-11.4}
     restart: unless-stopped
     environment:
-      - ILIAS_DB_HOST=mysql
-      - ILIAS_DB_PORT=3306
-      - ILIAS_DB_USER=ilias_abs
-      - ILIAS_DB_PASSWORD=${ILIAS_DB_PASSWORD}
-      - ILIAS_DB_NAME=ilias_abs
-      - ILIAS_DOMAIN=ecampus.abs-univ.com
-      - ILIAS_PROTOCOL=https
-      - ILIAS_DATA_DIR=/var/www/ilias-data
-      - ILIAS_LOG_DIR=/var/www/ilias-data/logs
-      - ILIAS_MAINTENANCE_MODE=${ILIAS_MAINTENANCE_MODE:-0}
-      - ILIAS_MAINTENANCE_MSG=${ILIAS_MAINTENANCE_MSG:-eCampus is under maintenance. Try again later.}
-      - PHP_MAX_EXECUTION_TIME=${PHP_MAX_EXECUTION_TIME:-600}
-      - PHP_MEMORY_LIMIT=${PHP_MEMORY_LIMIT:-512M}
-      - PHP_UPLOAD_MAX_FILESIZE=${PHP_UPLOAD_MAX_FILESIZE:-256M}
-      - PHP_POST_MAX_SIZE=${PHP_POST_MAX_SIZE:-256M}
-      - ILIAS_LOG_LEVEL=${ILIAS_LOG_LEVEL:-WARNING}
-      - ILIAS_ENABLE_LOG=${ILIAS_ENABLE_LOG:-1}
-      - ILIAS_SMTP_HOST=${ILIAS_SMTP_HOST:-mailhog}
-      - ILIAS_SMTP_PORT=${ILIAS_SMTP_PORT:-1025}
-      - ILIAS_SMTP_ENCRYPTION=${ILIAS_SMTP_ENCRYPTION:-none}
-      - ILIAS_SMTP_USERNAME=${ILIAS_SMTP_USERNAME:-}
-      - ILIAS_SMTP_PASSWORD=${ILIAS_SMTP_PASSWORD:-}
-      - ILIAS_MAIL_FROM_ADDRESS=${ILIAS_MAIL_FROM_ADDRESS:-noreply@ecampus.abs-univ.com}
-      - ILIAS_MAIL_FROM_NAME=${ILIAS_MAIL_FROM_NAME:-eCampus ABS University}
-      - ILIAS_BOUNCE_ADDRESS=${ILIAS_BOUNCE_ADDRESS:-bounce@ecampus.abs-univ.com}
-      - REDIS_HOST=${REDIS_HOST:-ilias-redis}
-      - REDIS_PORT=${REDIS_PORT:-6379}
-      - SESSION_HANDLER=redis
-      - SESSION_REDIS_PREFIX=ilias_sess:
-      - OPCACHE_ENABLED=1
-      - OPCACHE_MEMORY_CONSUMPTION=256
-      - OPCACHE_MAX_ACCELERATED_FILES=20000
-      - ILIAS_SETUP_PASS=${ILIAS_SETUP_PASS}
-      - ILIAS_ADMIN_LOGIN=${ILIAS_ADMIN_LOGIN:-root}
-      - ILIAS_ADMIN_PASSWORD=${ILIAS_ADMIN_PASSWORD}
-      - ILIAS_COADMIN_LOGIN=${ILIAS_COADMIN_LOGIN:-coadmin}
-      - ILIAS_COADMIN_PASSWORD=${ILIAS_COADMIN_PASSWORD}
-      - ILIAS_RPC_HOST=${ILIAS_RPC_HOST:-ilias-rpc}
-      - ILIAS_RPC_PORT=${ILIAS_RPC_PORT:-11111}
-      - ILIAS_SAML_ENABLED=${ILIAS_SAML_ENABLED:-0}
-      - ILIAS_SAML_IDP_ENTITY_ID=${ILIAS_SAML_IDP_ENTITY_ID:-https://supabase.com/guest/project/YOUR_PROJECT_ID}
-      - ILIAS_SAML_IDP_SSO_LOGIN_URL=${ILIAS_SAML_IDP_SSO_LOGIN_URL:-https://YOUR_PROJECT_ID.supabase.co/auth/v1/saml}
-      - ILIAS_SAML_IDP_SSO_LOGOUT_URL=${ILIAS_SAML_IDP_SSO_LOGOUT_URL:-}
-      - ILIAS_SAML_IDP_X509_CERT=${ILIAS_SAML_IDP_X509_CERT:-}
-      - ILIAS_SAML_SP_ENTITY_ID=${ILIAS_SAML_SP_ENTITY_ID:-https://ecampus.abs-univ.com/saml/metadata}
-      - ILIAS_SAML_SP_ACS_URL=${ILIAS_SAML_SP_ACS_URL:-https://ecampus.abs-univ.com/saml/acs}
-      - ILIAS_SAML_SP_SLS_URL=${ILIAS_SAML_SP_SLS_URL:-https://ecampus.abs-univ.com/saml/sls}
-      - ILIAS_SAML_NAMEID_FORMAT=${ILIAS_SAML_NAMEID_FORMAT:-urn:oasis:names:tc:SAML:2.0:nameid-format:persistent}
-      - ILIAS_SAML_NAME_ATTRIBUTE=${ILIAS_SAML_NAME_ATTRIBUTE:-email}
-      - ILIAS_SAML_ATTR_LOGIN=${ILIAS_SAML_ATTR_LOGIN:-uid}
-      - ILIAS_SAML_ATTR_FIRSTNAME=${ILIAS_SAML_ATTR_FIRSTNAME:-givenName}
-      - ILIAS_SAML_ATTR_LASTNAME=${ILIAS_SAML_ATTR_LASTNAME:-familyName}
-      - ILIAS_SAML_ATTR_EMAIL=${ILIAS_SAML_ATTR_EMAIL:-email}
-      - ILIAS_SAML_CREATE_USERS=${ILIAS_SAML_CREATE_USERS:-1}
-      - ILIAS_SAML_UPDATE_USERS=${ILIAS_SAML_UPDATE_USERS:-1}
-      - PHP_FPM_PM=dynamic
-      - PHP_FPM_PM_MAX_CHILDREN=30
-      - PHP_FPM_PM_START_SERVERS=3
-      - PHP_FPM_PM_MIN_SPARE_SERVERS=2
-      - PHP_FPM_PM_MAX_SPARE_SERVERS=5
+      ILIAS_DB_HOST: mysql
+      ILIAS_DB_PORT: "3306"
+      ILIAS_DB_USER: "${ILIAS_DB_USER:-ilias_abs}"
+      ILIAS_DB_PASSWORD: "${ILIAS_DB_PASSWORD:?ILIAS_DB_PASSWORD must be set - no default password exists}"
+      ILIAS_DB_NAME: "${ILIAS_DB_NAME:-ilias_abs}"
+      ILIAS_CLIENT_ID: "${ILIAS_CLIENT_ID:-abs}"
+      ILIAS_CLIENT_DESCRIPTION: "${ILIAS_CLIENT_DESCRIPTION:-ABS University Business School - eCampus}"
+      ILIAS_DOMAIN: "${ILIAS_DOMAIN:-www.ecampus.abs-univ.com}"
+      ILIAS_PROTOCOL: "${ILIAS_PROTOCOL:-https}"
+      ILIAS_TIMEZONE: "${ILIAS_TIMEZONE:-Africa/Algiers}"
+      ILIAS_DEFAULT_LANGUAGE: "${ILIAS_DEFAULT_LANGUAGE:-fr}"
+      ILIAS_SESSION_EXPIRE: "${ILIAS_SESSION_EXPIRE:-3600}"
+      ILIAS_SUPPORT_EMAIL: "${ILIAS_SUPPORT_EMAIL:-support@abs-univ.com}"
+      ILIAS_LOG_LEVEL: "${ILIAS_LOG_LEVEL:-WARNING}"
+      ILIAS_DATA_DIR: /var/www/ilias-data
+      ILIAS_LOG_DIR: /var/www/ilias-data/logs
+      PHP_MEMORY_LIMIT: "${PHP_MEMORY_LIMIT:-512M}"
+      PHP_UPLOAD_MAX_FILESIZE: "${PHP_UPLOAD_MAX_FILESIZE:-200M}"
+      PHP_POST_MAX_SIZE: "${PHP_POST_MAX_SIZE:-210M}"
+      PHP_MAX_EXECUTION_TIME: "${PHP_MAX_EXECUTION_TIME:-120}"
+      PHP_MAX_INPUT_VARS: "${PHP_MAX_INPUT_VARS:-10000}"
+      OPCACHE_ENABLED: "${OPCACHE_ENABLED:-1}"
+      OPCACHE_MEMORY_CONSUMPTION: "${OPCACHE_MEMORY_CONSUMPTION:-256}"
+      OPCACHE_MAX_ACCELERATED_FILES: "${OPCACHE_MAX_ACCELERATED_FILES:-20000}"
+      SESSION_HANDLER: "${SESSION_HANDLER:-redis}"
+      REDIS_HOST: ilias-redis
+      REDIS_PORT: "6379"
+      PHP_FPM_PM: "${PHP_FPM_PM:-dynamic}"
+      PHP_FPM_PM_MAX_CHILDREN: "${PHP_FPM_PM_MAX_CHILDREN:-12}"
+      PHP_FPM_PM_START_SERVERS: "${PHP_FPM_PM_START_SERVERS:-3}"
+      PHP_FPM_PM_MIN_SPARE_SERVERS: "${PHP_FPM_PM_MIN_SPARE_SERVERS:-2}"
+      PHP_FPM_PM_MAX_SPARE_SERVERS: "${PHP_FPM_PM_MAX_SPARE_SERVERS:-4}"
+      # Opt-in first installation; see the entrypoint. 0 means a missing
+      # client.ini.php never triggers cli/setup.php install on its own.
+      ILIAS_AUTO_INSTALL: "${ILIAS_AUTO_INSTALL:-0}"
+      ILIAS_PLUGINS_SYNC: "${ILIAS_PLUGINS_SYNC:-0}"
     volumes:
-      - ilias-app-data:/var/www/ilias
-      - ilias-data-data:/var/www/ilias-data
-      - ilias-config:/var/www/ilias-data/config
-    healthcheck:
-      test: [ "CMD-SHELL", "/healthcheck.sh" ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
+      - ilias-data:/var/www/ilias-data
+      # The docroot is a volume so the nginx container can read the same files.
+      # Docker seeds it from the image on first start; the app starts first.
+      - ilias-public:/var/www/ilias/public
+      - ilias-public-data:/var/www/ilias/public/data
+      - ilias-customizing:/var/www/ilias/public/Customizing
+      # The manifest is mounted as well as baked into the image: editing
+      # plugins/plugins.tsv in the repository and running sync-plugins.sh
+      # --apply inside the container is the whole add-a-plugin procedure, with
+      # no rebuild needed before the new row is read.
+      - ./plugins:/opt/ecampus/plugins:ro
+    expose:
+      - "9000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      ilias-redis:
+        condition: service_started
     networks:
       - ilias-network
-      - coolify-traefik
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 2G
-        reservations:
-          cpus: "0.5"
-          memory: 512M
+    stop_grace_period: 60s
 
   # -----------------------------------------------------------------------
-  # MySQL 8.0 Database
+  # MySQL 8.0 - the version ILIAS 11 documents as supported alongside MariaDB.
   # -----------------------------------------------------------------------
   mysql:
     image: mysql:8.0
-    container_name: ilias-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ilias_abs
-      MYSQL_USER: ilias_abs
-      MYSQL_PASSWORD: ${ILIAS_DB_PASSWORD}
-      MYSQL_CHARSET: utf8
-      MYSQL_COLLATION: utf8_general_ci
-    command: >
-      --character-set-server=utf8
-      --collation-server=utf8_general_ci
-      --default-authentication-plugin=mysql_native_password
-      --innodb-buffer-pool-size=512M
-      --innodb-log-file-size=256M
-      --max-connections=100
-      --tmp-table-size=64M
-      --max-heap-table-size=64M
-      --slow-query-log=1
-      --slow-query-log-file=/var/log/mysql/slow.log
-      --default-time-zone='+01:00'
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set - no default password exists}"
+      MYSQL_DATABASE: "${ILIAS_DB_NAME:-ilias_abs}"
+      MYSQL_USER: "${ILIAS_DB_USER:-ilias_abs}"
+      MYSQL_PASSWORD: "${ILIAS_DB_PASSWORD:?ILIAS_DB_PASSWORD must be set - no default password exists}"
+    command:
+      - --character-set-server=utf8
+      - --collation-server=utf8_general_ci
+      - --innodb-buffer-pool-size=512M
+      - --innodb-redo-log-capacity=268435456
+      - --max-connections=100
+      - --tmp-table-size=64M
+      - --max-heap-table-size=64M
+      - --slow-query-log=1
+      - --slow-query-log-file=/var/log/mysql/slow.log
+      # ILIAS stores dates as UTC; a session time zone shifts every timestamp.
+      - --default-time-zone=+00:00
     volumes:
-      - ilias-mysql-data:/var/lib/mysql
+      - ilias-mysql:/var/lib/mysql
       - ilias-mysql-logs:/var/log/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     networks:
       - ilias-network
-    deploy:
-      resources:
-        limits:
-          cpus: "1.5"
-          memory: 2G
-        reservations:
-          cpus: "0.5"
-          memory: 512M
 
   # -----------------------------------------------------------------------
-  # Java RPC Server (Lucene Search + PDF Generation)
-  # -----------------------------------------------------------------------
-  ilias-rpc:
-    image: eclipse-temurin:17-jre-alpine
-    container_name: ilias-rpc
-    restart: unless-stopped
-    command: >
-      java -Dfile.encoding=UTF-8
-           -Djava.awt.headless=true
-           -jar /var/www/ilias/Services/WebServices/RPC/lib/ilServer.jar
-           /config/ilServer.properties start
-    volumes:
-      - ilias-rpc-data:/var/www/ilias-data
-      - ilias-config:/config
-      - ilias-app-data:/var/www/ilias:ro
-    networks:
-      - ilias-network
-    environment:
-      - TZ=Africa/Algiers
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1G
-        reservations:
-          cpus: "0.25"
-          memory: 256M
-
-  # -----------------------------------------------------------------------
-  # Nginx Reverse Proxy (for ILIAS PHP-FPM)
+  # nginx - serves the docroot, proxies PHP to ilias-app:9000
   # -----------------------------------------------------------------------
   ilias-nginx:
-    image: nginx:1.25-alpine
-    container_name: ilias-nginx
+    image: nginx:1.27-alpine
     restart: unless-stopped
-    ports:
-      - "8080:8080"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx-ilias.conf:/etc/nginx/conf.d/ilias.conf:ro
-      - ilias-app-data:/var/www/ilias
-      - ilias-data-data:/var/www/ilias-data
+      - ./nginx-ilias.conf:/etc/nginx/conf.d/default.conf:ro
+      # Same docroot the app serves from; read-only here.
+      - ilias-public:/var/www/ilias/public:ro
+      - ilias-public-data:/var/www/ilias/public/data:ro
+      - ilias-customizing:/var/www/ilias/public/Customizing:ro
       - ilias-nginx-cache:/var/cache/nginx
     depends_on:
       - ilias-app
     networks:
+      - ilias-network
       - coolify-traefik
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.ilias-nginx.rule=Host(`ecampus.abs-univ.com`)"
+      - "traefik.http.routers.ilias-nginx.rule=Host(`${ILIAS_DOMAIN:-www.ecampus.abs-univ.com}`)"
       - "traefik.http.routers.ilias-nginx.entrypoints=websecure"
       - "traefik.http.routers.ilias-nginx.tls.certresolver=letsencrypt"
       - "traefik.http.services.ilias-nginx.loadbalancer.server.port=8080"
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-        reservations:
-          cpus: "0.1"
-          memory: 64M
 
   # -----------------------------------------------------------------------
-  # Redis (Session Storage & PHP OpCache)
+  # Redis - PHP sessions only (files remain the local cache backend)
   # -----------------------------------------------------------------------
   ilias-redis:
     image: redis:7-alpine
-    container_name: ilias-redis
     restart: unless-stopped
-    command: >
-      redis-server
-      --save 900 1
-      --save 300 10
-      --save 60 10000
-      --maxmemory 256mb
-      --maxmemory-policy allkeys-lru
+    command:
+      - redis-server
+      - --save
+      - "900 1"
+      - --maxmemory
+      - 256mb
+      # volatile-lru evicts only keys with a TTL. allkeys-lru would evict live
+      # sessions, which users experience as being logged out at random.
+      - --maxmemory-policy
+      - volatile-lru
     volumes:
-      - ilias-redis-data:/data
+      - ilias-redis:/data
     networks:
       - ilias-network
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 512M
-        reservations:
-          cpus: "0.1"
-          memory: 128M
 
   # -----------------------------------------------------------------------
-  # MailHog (SMTP testing - swap for external SMTP in production)
-  # -----------------------------------------------------------------------
-  mailhog:
-    image: mailhog/mailhog:latest
-    container_name: ilias-mailhog
-    restart: unless-stopped
-    ports:
-      - "1025:1025"
-      - "8025:8025"
-    networks:
-      - ilias-network
-    deploy:
-      resources:
-        limits:
-          cpus: "0.25"
-          memory: 128M
-
-  # -----------------------------------------------------------------------
-  # Cron Runner (ILIAS Scheduled Tasks)
+  # Cron runner - the application's own cli/cron.php, every five minutes
+  # (ECAMPUS-ADMIN-CONFIG.md section 8). Per-job schedules decide which jobs
+  # are due at a tick; they cannot make the tick faster.
   # -----------------------------------------------------------------------
   ilias-cron:
-    image: ilias-abs:latest
-    container_name: ilias-cron
+    image: ilias-abs:${ILIAS_VERSION:-11.4}
     restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        echo "[cron] ILIAS cron runner: every 300 s, client $${ILIAS_CLIENT_ID}"
+        while true; do
+          su-exec www-data php /var/www/ilias/cli/cron.php run-jobs root "$${ILIAS_CLIENT_ID}" || \
+            echo "[cron] run failed; retrying at the next tick"
+          sleep 300
+        done
+    environment:
+      ILIAS_CLIENT_ID: "${ILIAS_CLIENT_ID:-abs}"
+      ILIAS_TIMEZONE: "${ILIAS_TIMEZONE:-Africa/Algiers}"
     volumes:
-      - ilias-app-data:/var/www/ilias
-      - ilias-data-data:/var/www/ilias-data
-      - ilias-config:/var/www/ilias-data/config
-    entrypoint: >
-      sh -c "
-        echo '*/5 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs >> /var/log/ilias/cron.log 2>&1' > /etc/crontabs/root &&
-        echo '0 2 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php purge-log-files >> /var/log/ilias/cron.log 2>&1' >> /etc/crontabs/root &&
-        echo '0 4 * * * /usr/local/bin/php /var/www/ilias/cli/cron.php cleanup-temp-files >> /var/log/ilias/cron.log 2>&1' >> /etc/crontabs/root &&
-        echo '*/10 * * * * /usr/local/bin/php /var/www/ilias/cli/cron.php send-mail >> /var/log/ilias/cron.log 2>&1' >> /etc/crontabs/root &&
-        mkdir -p /var/log/ilias &&
-        /usr/sbin/crond -f -l 2
-      "
+      - ilias-data:/var/www/ilias-data
+      - ilias-public-data:/var/www/ilias/public/data
     depends_on:
-      - ilias-app
-      - mysql
+      ilias-app:
+        condition: service_healthy
     networks:
       - ilias-network
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-        reservations:
-          cpus: "0.1"
-          memory: 64M
 
   # -----------------------------------------------------------------------
-  # Automated Backups (Daily MySQL + Data Directory)
+  # Backups - database dump plus the two data trees, on a daily schedule
   # -----------------------------------------------------------------------
   ilias-backup:
     image: alpine:3.20
-    container_name: ilias-backup
     restart: unless-stopped
     environment:
-      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
-      - MYSQL_DATABASE=ilias_abs
-      - MYSQL_USER=ilias_abs
-      - MYSQL_PASSWORD=${ILIAS_DB_PASSWORD}
-      - BACKUP_DIR=/backups
-      - DATA_DIR=/var/www/ilias-data
-      - DB_DUMP_FILE=ilias_db_$(date +\%Y\%m\%d_\%H\%M\%S).sql.gz
-      - DATA_TAR_FILE=ilias_data_$(date +\%Y\%m\%d_\%H\%M\%S).tar.gz
-      - MAX_BACKUPS=7
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: "${ILIAS_DB_NAME:-ilias_abs}"
+      MYSQL_USER: "${ILIAS_DB_USER:-ilias_abs}"
+      MYSQL_PASSWORD: "${ILIAS_DB_PASSWORD:?ILIAS_DB_PASSWORD must be set - no default password exists}"
+      BACKUP_DIR: /backups
+      BACKUP_KEEP: "${BACKUP_KEEP:-7}"
+      BACKUP_HOUR: "${BACKUP_HOUR:-3}"
     volumes:
-      - ilias-mysql-data:/var/lib/mysql:ro
-      - ilias-data-data:/var/www/ilias-data:ro
+      - ilias-data:/var/www/ilias-data:ro
+      - ilias-public-data:/var/www/ilias/public/data:ro
       - ilias-backups:/backups
-    entrypoint: >
-      sh -c "
-        apk add --no-cache mysql-client gzip tar cron &&
-        echo '0 3 * * * mysqldump -u root -p\"\$$MYSQL_ROOT_PASSWORD\" \$$MYSQL_DATABASE | gzip > /backups/\$$DB_DUMP_FILE' > /etc/crontabs/root &&
-        echo '0 4 * * * tar czf /backups/\$$DATA_TAR_FILE -C /var/www ilias-data' >> /etc/crontabs/root &&
-        echo '0 5 * * * find /backups -type f -mtime +\$$MAX_BACKUPS -delete' >> /etc/crontabs/root &&
-        crond -f -l 2
-      "
+      - ./backup.sh:/usr/local/bin/backup.sh:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        apk add --no-cache mysql-client gzip tar >/dev/null
+        echo "0 $${BACKUP_HOUR} * * * /bin/sh /usr/local/bin/backup.sh" > /etc/crontabs/root
+        exec crond -f -l 2
     networks:
       - ilias-network
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-        reservations:
-          cpus: "0.1"
-          memory: 64M
 
-# -----------------------------------------------------------------------
-# Volumes
-# -----------------------------------------------------------------------
+  # -----------------------------------------------------------------------
+  # MailHog - development only (docker compose --profile dev up). Production
+  # uses the estate's SMTP relay; ILIAS_SMTP_HOST/PORT are panel settings.
+  # -----------------------------------------------------------------------
+  mailhog:
+    image: mailhog/mailhog:latest
+    restart: unless-stopped
+    profiles: ["dev"]
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks:
+      - ilias-network
+
 volumes:
-  ilias-app-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /var/lib/coolify/volumes/ilias/app
-  ilias-data-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /var/lib/coolify/volumes/ilias/data
-  ilias-mysql-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /var/lib/coolify/volumes/ilias/mysql
+  # Named volumes, so Coolify/docker owns the paths. The previous bind
+  # definitions pointed at /var/lib/coolify/volumes/... which Coolify does not
+  # create; docker refuses to start when the host directory is absent.
+  ilias-data:
+  ilias-public:
+  ilias-public-data:
+  ilias-customizing:
+  ilias-mysql:
   ilias-mysql-logs:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias/mysql-logs
   ilias-nginx-cache:
-    driver: local
-  ilias-rpc-data:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias/rpc
-  ilias-config:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias/config
   ilias-backups:
-    driver: local
-    driver_opts:
-      type: bind
-      device: /var/lib/coolify/volumes/ilias/backups
-  ilias-redis-data:
-    driver: local
+  ilias-redis:
 
-# -----------------------------------------------------------------------
-# Networks
-# -----------------------------------------------------------------------
 networks:
   ilias-network:
     driver: bridge

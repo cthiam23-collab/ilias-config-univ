@@ -1,319 +1,195 @@
-# ===========================================================================
-# ILIAS on Coolify - Deployment Guide
-# ABS University Business School | ecampus.abs-univ.com
-# ===========================================================================
+# ILIAS 11.4 on Coolify — deployment guide
 
-## Overview
+ABS University Business School · `www.ecampus.abs-univ.com`
 
-This package deploys ILIAS 11.x as a containerized stack on Coolify (Ubuntu VPS):
+This folder is the **configuration set** for the eCampus stack: the image, the
+compose file, the two INI templates ILIAS reads, the PHP limits, nginx, the cron
+and backup runners, and the plugin extension. Values come from
+`ECAMPUS-ADMIN-CONFIG.md` in the operations repository; where the two disagreed,
+the sheet wins and this file says why.
 
-- **ilias-app**: PHP 8.3-FPM + ILIAS 11 application
-- **ilias-nginx**: Nginx reverse proxy (port 8080 → Traefik)
-- **mysql**: MySQL 8.0 (data persistence via volumes)
-- **ilias-rpc**: Java 17 RPC server (Lucene search + PDF)
-- **ilias-cron**: Scheduled tasks (mail, cleanup, reminders)
-- **mailhog**: Internal SMTP for testing (swap for external SMTP in production)
+> This repository is not what the live instance runs. Production is image
+> `xfim-ilias` on Coolify, built from `cthiam23-collab/ecampus.abs-univ.com`
+> (`deploy/`). These files are the prepared configuration set; deploying them is
+> an operator decision.
 
-## Quick Deploy to Coolify
+## What runs
 
-### Option A: GitHub Repo Deploy (Recommended)
+| Service | Image | Role |
+| --- | --- | --- |
+| `ilias-app` | built from `Dockerfile` | PHP 8.3 FPM + the ILIAS 11.4 code tree, port 9000 (no published port) |
+| `ilias-nginx` | `nginx:1.27-alpine` | docroot + `fastcgi_pass ilias-app:9000`, Traefik labels |
+| `mysql` | `mysql:8.0` | database, `utf8` / `utf8_general_ci` as ILIAS expects |
+| `ilias-redis` | `redis:7-alpine` | PHP sessions only (`volatile-lru`, so live sessions are not evicted) |
+| `ilias-cron` | same as `ilias-app` | `cli/cron.php run-jobs root abs` every 300 s |
+| `ilias-backup` | `alpine:3.20` | database dump + the two data trees, daily, 7 kept |
+| `mailhog` | `mailhog/mailhog` | **development only** (`--profile dev`); production uses the estate SMTP relay |
 
-1. **Push this folder** to a Git repository:
-   ```bash
-   cd H:\FinancialManagement\ilias-setup
-   git init
-   git add .
-   git commit -m "ILIAS 11.x eCampus config for ABS University"
-   git branch -M main
-   git remote add origin <your-repo-url>
-   git push -u origin main
-   ```
+There is no Java RPC container: ILIAS 11 has no Lucene and the sheet keeps search
+off (§18.1). The previous `ilias-rpc` service pointed at a jar path that does not
+exist in an ILIAS 11 tree, so it could only crash-loop.
 
-2. **In Coolify:**
-   - Add new resource → Git repository
-   - Select your repo and branch
-   - Set environment variables (see below)
-   - Set domain: `ecampus.abs-univ.com`
-   - Click "Deploy"
-
-3. **After deployment**, run the SQL setup:
-   ```bash
-   docker exec -i ilias-mysql mysql -u root -p"${MYSQL_ROOT_PASSWORD}" ilias_abs < ilias-setup-roles.sql
-   ```
-
-### Option B: Manual Docker Compose Deploy
-
-1. **On your Ubuntu VPS:**
-   ```bash
-   # Install Coolify (if not already installed)
-   mkdir -p coolify && cd coolify
-   curl -fsSL https://coolify.io/install.sh | bash
-
-   # Or pull & run directly
-   docker compose up -d --build
-   ```
-
-2. **Set environment variables:**
-   ```bash
-   cp .env.example .env   # if you have one
-   # Edit .env with your credentials
-   ```
-
-3. **Deploy:**
-   ```bash
-   docker compose up -d --build
-   ```
-
-4. **Wait for MySQL to be ready**, then run setup:
-   ```bash
-   sleep 30  # wait for MySQL init
-   docker exec -i ilias-mysql mysql -u root -p"${MYSQL_ROOT_PASSWORD}" ilias_abs < ilias-setup-roles.sql
-   ```
-
-## Environment Variables
-
-All variables are in `.env` — set them in Coolify UI under your resource settings:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `ILIAS_DB_PASSWORD` | `AbsUniDb2025!xK9mPq` | MySQL password for ILIAS |
-| `MYSQL_ROOT_PASSWORD` | `AbsUniRoot2025!Mn7vWz` | MySQL root password |
-| `ILIAS_ADMIN_PASSWORD` | `AbsUniRoot2025!` | Root admin login password |
-| `ILIAS_COADMIN_PASSWORD` | `AbsUniCoadmin2025!jR4t` | Co-admin login password |
-| `ILIAS_DOMAIN` | `ecampus.abs-univ.com` | Your domain |
-| `ILIAS_PROTOCOL` | `https` | HTTP protocol |
-| `ILIAS_SMTP_HOST` | `mailhog` | SMTP server (use external in prod) |
-| `ILIAS_SMTP_PORT` | `1025` | SMTP port |
-| `ILIAS_SMTP_ENCRYPTION` | `none` | TLS/SSL encryption |
-| `ILIAS_SMTP_USERNAME` | (empty) | SMTP username |
-| `ILIAS_SMTP_PASSWORD` | (empty) | SMTP password |
-| `ILIAS_MAIL_FROM_ADDRESS` | `noreply@ecampus.abs-univ.com` | Sender email |
-| `ILIAS_BOUNCE_ADDRESS` | `bounce@ecampus.abs-univ.com` | Bounce handler |
-| `ILIAS_MAINTENANCE_MODE` | `0` | Enable maintenance (`1` or `0`) |
-| `ILIAS_LOG_LEVEL` | `WARNING` | Log level (DEBUG/INFO/WARNING) |
-| `ILIAS_SETUP_PASS` | `AbsUni2025Setup!` | ILIAS setup/installation password |
-| `ILIAS_REST_API_KEY` | `AbsUniRestBridge2025!xK9mPq` | REST Bridge API key (server-to-server calls) |
-| `ILIAS_SAML_ENABLED` | `0` | Enable SAML SSO (`0` or `1`) |
-| `ILIAS_SAML_IDP_ENTITY_ID` | — | Supabase SAML entity ID |
-| `ILIAS_SAML_IDP_SSO_LOGIN_URL` | — | Supabase SAML SSO login URL |
-| `ILIAS_SAML_IDP_X509_CERT` | — | Supabase X.509 signing certificate |
-| `ILIAS_SAML_ATTR_LOGIN` | `uid` | SAML attribute → ILIAS login |
-| `ILIAS_SAML_ATTR_FIRSTNAME` | `givenName` | SAML attribute → first name |
-| `ILIAS_SAML_ATTR_LASTNAME` | `familyName` | SAML attribute → last name |
-| `ILIAS_SAML_ATTR_EMAIL` | `email` | SAML attribute → email |
-| `PHP_MAX_EXECUTION_TIME` | `600` | PHP max execution time (seconds) |
-| `PHP_MEMORY_LIMIT` | `512M` | PHP memory limit |
-| `PHP_UPLOAD_MAX_FILESIZE` | `256M` | PHP max upload file size |
-| `PHP_POST_MAX_SIZE` | `256M` | PHP max POST size |
-
-## Post-Deploy Checklist
-
-### 1. Verify Services
-```bash
-docker compose ps
-# All should show "running" status
-```
-
-### 2. Check ILIAS Installation
-```bash
-# View setup logs
-docker logs ilias-app --tail 100
-
-# Check MySQL connectivity
-docker exec ilias-app php -r "
-    \$conn = new mysqli('mysql', 'ilias_abs', getenv('ILIAS_DB_PASSWORD'), 'ilias_abs');
-    echo \$conn->connect_error ? 'FAIL: ' . \$conn->connect_error : 'Connected OK';
-"
-```
-
-### 3. Run SQL Setup (Roles + Users + Courses)
-```bash
-docker exec -i ilias-mysql mysql -u root -p"${MYSQL_ROOT_PASSWORD}" ilias_abs < ilias-setup-roles.sql
-```
-
-### 4. Verify Java RPC Server
-```bash
-docker logs ilias-rpc --tail 50
-# Should show Java RPC server started
-```
-
-### 5. Check Nginx
-```bash
-docker exec ilias-nginx nginx -t  # config test
-docker logs ilias-nginx
-```
-
-### 6. Access ILIAS
-- Open `https://ecampus.abs-univ.com`
-- Login as `root` / `AbsUniRoot2025!`
-- Go to Administration → General Settings to finalize config
-
-### 7. Configure External SMTP (Production)
-Edit `.env`:
-```
-ILIAS_SMTP_HOST=smtp.abs-univ.com
-ILIAS_SMTP_PORT=587
-ILIAS_SMTP_ENCRYPTION=tls
-ILIAS_SMTP_USERNAME=noreply@ecampus.abs-univ.com
-ILIAS_SMTP_PASSWORD=YourSMTPPassword
-```
-Then: `docker compose up -d --force-recreate ilias-app ilias-cron`
-
-### 8. Set Up DNS
-Point `ecampus.abs-univ.com` to your VPS IP:
-```
-A record: ecampus.abs-univ.com → <VPS_IP>
-```
-
-### 9. SSL Certificate (via Coolify Traefik)
-- Coolify auto-manages Let's Encrypt via Traefik
-- Verify: `curl -I https://ecampus.abs-univ.com`
-- Check cert: `echo | openssl s_client -servername ecampus.abs-univ.com -connect ecampus.abs-univ.com:443 2>/dev/null | openssl x509 -noout -dates`
-
-## Credentials Summary
-
-| Account | Login | Password | Purpose |
-|---------|-------|----------|---------|
-| Root Admin | `root` | `AbsUniRoot2025!` | Full system access |
-| Co-Admin | `coadmin` | `AbsUniCoadmin2025!jR4t` | Extended admin (no client deletion) |
-| MySQL Root | - | `AbsUniRoot2025!Mn7vWz` | Database root |
-| MySQL ILIAS | `ilias_abs` | `AbsUniDb2025!xK9mPq` | ILIAS database user |
-
-> **⚠️ Change all passwords after first login!**
-
-## Docker Commands Reference
+## Deploy
 
 ```bash
-# View all logs
-docker compose logs -f
-
-# View specific service logs
-docker logs -f ilias-app
-docker logs -f ilias-mysql
-docker logs -f ilias-rpc
-docker logs -f ilias-nginx
-docker logs -f ilias-cron
-
-# Restart services
-docker compose restart
-docker compose restart ilias-app
-
-# Rebuild after config changes
-docker compose up -d --build
-
-# Backup
-docker exec ilias-mysql mysqldump -u root -p"${MYSQL_ROOT_PASSWORD}" ilias_abs > backup.sql
-docker exec ilias-app tar czf /tmp/ilias-files.tar.gz -C /var/www/ilias .
-
-# Enter containers
-docker exec -it ilias-app sh
-docker exec -it ilias-mysql bash
-
-# Check resources
-docker stats
-
-# Clean up unused images
-docker image prune -a
+cp .env.example .env && chmod 600 .env   # fill ILIAS_DB_PASSWORD, MYSQL_ROOT_PASSWORD
+./verify-config.sh                       # offline checks; must exit 0
+docker compose config -q                 # compose parses and interpolates
+ILIAS_AUTO_INSTALL=1 docker compose up -d --build   # first start only
+ILIAS_AUTO_INSTALL=0 docker compose up -d           # back to the default
+docker compose logs -f ilias-app
 ```
 
-## Maintenance
+**Installing is opt-in.** `ILIAS_AUTO_INSTALL` defaults to `0`, and with it off a
+container that finds no `client.ini.php` starts without a site and logs why
+instead of running `cli/setup.php install`. That is deliberate: a missing
+`client.ini.php` is also what a restore from an older dump, a mis-pointed volume
+or a half-finished migration looks like, and installing over that database is a
+migration nobody asked for. Set it to `1` for the deploy that creates the
+installation and set it back afterwards; it changes nothing once `client.ini.php`
+exists. To install by hand instead, run `php cli/setup.php install <config>` in the
+container (see `minimal-config.json`).
 
-### Update ILIAS
-1. Pull new ILIAS version
-2. Update `ILIAS_VERSION` in Dockerfile build args
-3. Rebuild: `docker compose up -d --build ilias-app`
-4. Run ILIAS upgrade in admin panel
+In Coolify: create a resource from this repository, set the same variable names
+in the environment panel, set the domain to `www.ecampus.abs-univ.com`, deploy.
 
-### Backup Schedule
+`ILIAS_DOMAIN` is the one hostname ILIAS builds its own links from (`http_path`
+in `client.ini.php`), so it has to be the name the certificate covers and the one
+users arrive on. For eCampus that is `www.ecampus.abs-univ.com` — checked against
+the live host: both names resolve to `179.67.196.149`, the apex answers `308` to
+`www`, and the running installation writes every absolute URL with `www`. The
+Apache variant keeps the apex as a `ServerAlias`; under Coolify/Traefik add the
+apex as a second domain in the panel and let it redirect to `www`, so nobody ends
+up on a hostname ILIAS does not name.
+
+### Required variables
+
+Only two values have no default, on purpose — a password with a fallback in a
+repository is a published password:
+
+| Variable | Notes |
+| --- | --- |
+| `ILIAS_DB_PASSWORD` | also used as the `ilias_abs` MySQL user password |
+| `MYSQL_ROOT_PASSWORD` | MySQL root |
+
+Everything else is documented in `.env.example` with the value compose uses.
+`verify-config.sh` fails when a variable is read by compose but missing from the
+template, and when the template documents a variable nothing reads.
+
+SMTP, the ILIAS log level stored in the database, upload policies, trash handling
+and every other panel setting are **not** environment variables: they live in
+ILIAS (`settings` rows or the admin UI) and are written by the panel or by
+`apply-ecampus-settings.sh` in the operations repository.
+
+## First start
+
+`docker-entrypoint.sh`:
+
+1. waits for MySQL (120 s budget, then exits with a message);
+2. creates the data trees and the plugin root;
+3. renders `ilias.ini.php` from `ilias.ini.php` and keeps any existing `[setup]`
+   block, because the setup program owns that hash;
+4. creates `public/data/abs/client.ini.php` on first start, and afterwards only
+   patches `[db]`, `[client] access`, `[language] default` and `[session]` — the
+   `[system]` ids ILIAS wrote during setup are never regenerated;
+5. runs `php cli/setup.php install <config>` as `www-data` when no client
+   configuration exists;
+6. writes the PHP limits of sheet §7.1 to `conf.d/zz-ecampus.ini` and the FPM
+   pool settings;
+7. starts the requested command.
+
+ILIAS creates its root account during setup with its own default password and
+forces a change at first login. **Log in immediately** and change it; this stack
+does not set that password, because writing a foreign hash format is worse than a
+documented first-login step.
+
+## Checks
+
+| What | Command | Expected |
+| --- | --- | --- |
+| configuration consistency | `./verify-config.sh` | exit 0, every `[ OK ]` |
+| compose | `docker compose config -q` | exit 0 |
+| container health | `docker compose ps` | `ilias-app` healthy |
+| application health | `docker compose exec ilias-app /healthcheck.sh` | `OK: php-fpm, docroot, database and disk` |
+| ILIAS installation state | `docker compose exec ilias-app php cli/setup.php status` | `installed: true`, no pending update |
+| plugins | `docker compose exec ilias-app /opt/ecampus/sync-plugins.sh --check` | exit 0 (empty manifest = nothing to check) |
+| login page | `curl -sSI https://www.ecampus.abs-univ.com/login.php` | `200` or `302`, never `502` |
+
+That last row needs the right `Host` header. ILIAS 11 rejects a request whose
+`HTTP_HOST` is not the host in `http_path`, the SOAP host, or `localhost`: it
+answers `302` to `error.php` and writes `Request rejected, the given HTTP host is
+not in the "allowed_hosts" list` to `public/data/<client>/php-errors.log`. So
+`curl -H 'Host: www.ecampus.abs-univ.com' http://127.0.0.1:8080/login.php` answers
+from inside the host, while a plain `curl http://127.0.0.1:8080/login.php` looks
+broken for a reason that has nothing to do with nginx or PHP-FPM. Configure
+extra hostnames in `ilias.ini.php` under `[http]` as a list (`allowed_hosts[]`).
+
+`verify-config.sh` is static: it proves the files agree with each other and with
+ILIAS 11's expectations, not that a page renders.
+
+## Plugins
+
+The plugin tree is `<ILIAS>/public/Customizing/global/plugins/<Component>/<Module>/<Slot>/<Name>`
+and it lives on its own volume, so plugins survive a redeploy and never need an
+image rebuild.
+
 ```bash
-# Add to crontab (root)
-0 3 * * 0 docker exec ilias-mysql mysqldump -u root -p'PASSWORD' ilias_abs > /backups/ilias-db-$(date +\%Y\%m\%d).sql
-0 3 * * 0 tar czf /backups/ilias-files-$(date +\%Y\%m\%d).tar.gz -C /var/lib/coolify/volumes/ilias/app .
+# 1. add a row to plugins/plugins.tsv (slot path, source, pinned ref, owner)
+# 2. then, inside the container:
+docker compose exec ilias-app /opt/ecampus/sync-plugins.sh --check
+docker compose exec ilias-app /opt/ecampus/sync-plugins.sh --apply
+docker compose exec ilias-app /opt/ecampus/sync-plugins.sh --apply --with-setup-update
+# 3. activate in Administration -> Extending ILIAS -> Plugins
 ```
 
-### Rotate Logs
+`--apply` backs up every directory it replaces, copies the plugin in, runs
+`composer du` (which rebuilds the classmap **and** the ILIAS artifacts) and
+re-checks; on a classmap failure it restores the backups and exits 1. See
+`plugins/README.md` for adding many plugins, upgrading and removing one.
+
+## Operations
+
 ```bash
-docker compose exec ilias-app truncate -s 0 /var/www/ilias-data/logs/ilias.log
-docker compose exec ilias-nginx truncate -s 0 /var/log/nginx/access.log
+docker compose logs -f ilias-app            # setup, config rendering, warnings
+docker compose logs --since 30m ilias-cron  # each run prints when it starts
+docker compose exec ilias-app php -i | grep -E 'memory_limit|upload_max_filesize|post_max_size'
+docker compose exec ilias-app php /var/www/ilias/cli/setup.php status
+docker compose exec ilias-app /healthcheck.sh
+docker compose exec ilias-backup /bin/sh /usr/local/bin/backup.sh
 ```
 
-## Troubleshooting
+A backup needs all three pieces — database, `public/data` (holds
+`client.ini.php`) and the external data directory — which is what `backup.sh`
+writes. Restoring a dump without `public/data` produces an installation that
+cannot boot.
 
-### "Cannot connect to MySQL"
-```bash
-docker logs ilias-mysql --tail 50
-docker compose exec mysql mysql -u root -p"${MYSQL_ROOT_PASSWORD}" -e "SHOW DATABASES;"
-```
+## Upgrading ILIAS
 
-### Java RPC server won't start
-```bash
-docker logs ilias-rpc --tail 100
-docker exec ilias-app ls -la /var/www/ilias/Services/WebServices/RPC/lib/
-```
+1. Change `ILIAS_VERSION` (and `ILIAS_SHA256`) in the environment.
+2. `docker compose up -d --build`.
+3. `docker compose exec ilias-app php /var/www/ilias/cli/setup.php status` — a
+   pending database update is visible here, safely, from the CLI.
+4. `docker compose exec ilias-app php /var/www/ilias/cli/setup.php update`.
+5. `docker compose exec ilias-app /opt/ecampus/sync-plugins.sh --status`, then
+   open *Plugins* and deactivate anything flagged incompatible.
 
-### Nginx returns 502
-```bash
-docker logs ilias-nginx --tail 50
-docker exec ilias-nginx nginx -t
-# Check PHP-FPM is running
-docker logs ilias-app --tail 50
-```
+Do not use *Administration → Server → Installation Status* to discover whether an
+update is pending: that page runs the update inside a web request with a stripped
+DI container, and a failed update leaves the page as the error.
 
-### ILIAS white screen
-```bash
-# Check PHP-FPM logs
-docker logs ilias-app --tail 100
-# Check ILIAS error logs
-docker exec ilias-app cat /var/www/ilias-data/logs/errors/*.log
-# Enable debug
-docker exec ilias-app sed -i 's/WARNING/DEBUG/' /var/www/ilias/ilias.ini.php
-```
+## Bare-metal alternative
 
-### Search not working
-```bash
-docker exec ilias-rpc cat /var/www/ilias-data/logs/ilServer.log
-# Restart RPC
-docker compose restart ilias-rpc
-```
+`apache-virtualhost.conf`, `php.ini`, `ilias.ini.php` (after substituting its
+placeholders), `ilias-cron.service` + `ilias-cron.timer` and
+`01-create-directories.sh` describe the Apache/systemd path. Use the container or
+the bare-metal install, not both: two cron runners double-run every job.
 
-## Architecture
+## Secrets
 
-```
-                    Internet
-                         |
-                    Coolify Traefik
-               (SSL/TLS + HTTPS)
-                         |
-              ecampus.abs-univ.com
-                         |
-              +----------+----------+
-              |                     |
-         ilias-nginx:8080    ilias-app (PHP-FPM)
-              |                     |
-              |          +----------+----------+
-              |          |                     |
-              |     mysql:3306           ilias-rpc
-              |     ilias_abs              Java 17
-              |     (InnoDB)           RPC:11111
-              |                         (Lucene)
-              |                     ilias-cron
-              |                     (scheduled tasks)
-              |
-    /var/lib/coolify/volumes/ilias/
-    ├── app/              → ILIAS application
-    ├── data/             → uploads, files, cache
-    ├── mysql/            → MySQL data
-    ├── rpc/              → Lucene search index
-    └── config/           → runtime config files
-```
-
-## Support
-
-- **Admin**: admin@ecampus.abs-univ.com
-- **Support**: support@ecampus.abs-univ.com
-- **Co-Admin**: coadmin@ecampus.abs-univ.com
-
----
-
-*ILIAS 11.x on Coolify | PHP 8.3 | MySQL 8.0 | Java 17 | Nginx*
-*ABS University Business School - eCampus*
+No password is committed here. `ilias.env` and `.env.example` carry
+placeholders; `ilias-rest-bridge-jwt.php` refuses to answer unless
+`ILIAS_REST_API_KEY` and `ILIAS_DB_PASSWORD` are set, instead of falling back to
+a value from this repository. Earlier revisions of this documentation did contain
+working passwords — if you are reading this after pulling them, treat them as
+disclosed and rotate them (the procedure is `SECRETS.md` in the operations
+repository: rotate first, purge history second).

@@ -1,25 +1,27 @@
 # ===========================================================================
-# ILIAS Cron Job Configuration - ABS University eCampus
+# ILIAS cron - bare-metal systemd unit (container deployments use the
+# ilias-cron service in docker-compose.yml instead; run one or the other)
+# ---------------------------------------------------------------------------
+# Install:
+#   cp ilias-cron.service ilias-cron.timer /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now ilias-cron.timer
+#
+# ILIAS 11 has one CLI entry point for scheduled work:
+#   php cli/cron.php run-jobs <user> <client_id>
+# It runs every job that is due. There are no per-job subcommands.
 # ===========================================================================
-
-# Systemd service for ILIAS cron (Ubuntu/Debian)
-# Install: cp ilias-cron.service /etc/systemd/system/
-#          systemctl enable ilias-cron
-#          systemctl start ilias-cron
-
 [Unit]
-Description=ILIAS Cron Service for ABS University eCampus
-After=network.target mariadb.service apache2.service
-Requires=mariadb.service
+Description=ILIAS cron jobs (run-jobs)
+After=network-online.target mariadb.service
+Wants=network-online.target
 
 [Service]
 Type=oneshot
 User=www-data
 Group=www-data
 WorkingDirectory=/var/www/ilias
-ExecStart=/usr/bin/php /var/www/ilias/cli/cron.php run-jobs cron_user abs
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
+# The sheet's target cadence is five minutes; the timer below sets it.
+ExecStart=/usr/bin/php /var/www/ilias/cli/cron.php run-jobs root abs
+# A hung job must not block the next tick forever.
+TimeoutStartSec=240
+Nice=10

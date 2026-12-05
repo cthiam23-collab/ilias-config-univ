@@ -1,789 +1,412 @@
 #!/bin/sh
 # ===========================================================================
-# ILIAS Docker Entry Point - Coolify Deployment
-# Initializes config from environment variables at container start
+# ILIAS 11 container entrypoint - ABS University eCampus
+# ---------------------------------------------------------------------------
+# What this script owns:
+#   * the two INI files ILIAS actually reads (ilias.ini.php at the code root,
+#     client.ini.php under public/data/<client>/), rendered from the templates
+#     in /opt/ecampus/templates;
+#   * the PHP limits of ECAMPUS-ADMIN-CONFIG.md section 7.1, written to
+#     /usr/local/etc/php/conf.d/zz-ecampus.ini so CLI, FPM and Apache-style
+#     requests all see the same numbers;
+#   * the first installation, when no client.ini.php exists yet;
+#   * the plugin directory tree, so plugins can be added and survive deploys.
+#
+# What it deliberately does not own:
+#   * database settings. ILIAS stores them in `settings` and they are written
+#     by the admin UI or by apply-ecampus-settings.sh. This entrypoint issues
+#     no SQL: an INSERT with a guessed column name is how a boot script fails
+#     silently for months.
+#   * the root account password. ILIAS creates `root` during setup and forces a
+#     change on first login; setting it from an environment variable would mean
+#     writing a password hash in a format this script cannot guarantee.
+#   * maintenance mode. It is a panel setting, not a file.
 # ===========================================================================
 
-set -e
+set -eu
 
-# ------------------------------------------------------------------
-# Helper: get env var with fallback
-# ------------------------------------------------------------------
-env_val() {
-    eval echo "\${$1:-$2}"
+APP_DIR="${ILIAS_APP_DIR:-/var/www/ilias}"
+TPL_DIR="${ILIAS_TEMPLATE_DIR:-/opt/ecampus/templates}"
+WEB_USER="www-data"
+
+log()  { printf '[entrypoint] %s\n' "$*"; }
+warn() { printf '[entrypoint] WARNING: %s\n' "$*" >&2; }
+die()  { printf '[entrypoint] FATAL: %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# 1. Defaults and validation
+# ---------------------------------------------------------------------------
+: "${ILIAS_CLIENT_ID:=abs}"
+: "${ILIAS_CLIENT_DESCRIPTION:=ABS University Business School - eCampus}"
+: "${ILIAS_CLIENT_ACCESS:=1}"
+: "${ILIAS_DOMAIN:=www.ecampus.abs-univ.com}"
+: "${ILIAS_PROTOCOL:=https}"
+: "${ILIAS_HTTP_PATH:=${ILIAS_PROTOCOL}://${ILIAS_DOMAIN}}"
+: "${ILIAS_TIMEZONE:=Africa/Algiers}"
+: "${ILIAS_DATA_DIR:=/var/www/ilias-data}"
+: "${ILIAS_LOG_DIR:=${ILIAS_DATA_DIR}/logs}"
+: "${ILIAS_LOG_LEVEL:=WARNING}"
+: "${ILIAS_DEFAULT_LANGUAGE:=fr}"
+: "${ILIAS_SESSION_EXPIRE:=3600}"
+: "${ILIAS_SUPPORT_EMAIL:=support@abs-univ.com}"
+: "${ILIAS_DB_HOST:=mysql}"
+: "${ILIAS_DB_PORT:=3306}"
+: "${ILIAS_DB_USER:=ilias_abs}"
+: "${ILIAS_DB_NAME:=ilias_abs}"
+
+# 0: never install. A start that finds no client.ini.php comes up without a site
+#    and says so; see main(). 1: install on that start.
+: "${ILIAS_AUTO_INSTALL:=0}"
+
+: "${PHP_MEMORY_LIMIT:=512M}"
+: "${PHP_UPLOAD_MAX_FILESIZE:=200M}"
+: "${PHP_POST_MAX_SIZE:=210M}"
+: "${PHP_MAX_EXECUTION_TIME:=120}"
+: "${PHP_MAX_INPUT_VARS:=10000}"
+: "${OPCACHE_ENABLED:=1}"
+: "${OPCACHE_MEMORY_CONSUMPTION:=256}"
+: "${OPCACHE_MAX_ACCELERATED_FILES:=20000}"
+
+: "${SESSION_HANDLER:=files}"
+: "${REDIS_HOST:=ilias-redis}"
+: "${REDIS_PORT:=6379}"
+
+: "${PHP_FPM_PM:=dynamic}"
+: "${PHP_FPM_PM_MAX_CHILDREN:=12}"
+: "${PHP_FPM_PM_START_SERVERS:=3}"
+: "${PHP_FPM_PM_MIN_SPARE_SERVERS:=2}"
+: "${PHP_FPM_PM_MAX_SPARE_SERVERS:=4}"
+
+export ILIAS_CLIENT_ID ILIAS_CLIENT_DESCRIPTION ILIAS_CLIENT_ACCESS \
+       ILIAS_HTTP_PATH ILIAS_TIMEZONE ILIAS_DATA_DIR ILIAS_LOG_DIR \
+       ILIAS_LOG_LEVEL ILIAS_DEFAULT_LANGUAGE ILIAS_SESSION_EXPIRE \
+       ILIAS_SUPPORT_EMAIL ILIAS_DB_HOST ILIAS_DB_PORT ILIAS_DB_USER \
+       ILIAS_DB_NAME ILIAS_AUTO_INSTALL
+
+# post_max_size must exceed upload_max_filesize, else $_FILES is empty after a
+# complete upload (sheet section 20, cross-section rule). Both are MB strings.
+mb_of() {
+    case "$1" in
+        *[Mm]) printf '%s' "${1%[Mm]}" ;;
+        *)     printf '' ;;
+    esac
 }
 
-# ------------------------------------------------------------------
-# 1. Wait for MySQL to be ready
-# ------------------------------------------------------------------
-echo "[entrypoint] Waiting for MySQL at ${ILIAS_DB_HOST:-mysql}:${ILIAS_DB_PORT:-3306}..."
+preflight() {
+    [ -n "${ILIAS_DB_PASSWORD:-}" ] || die "ILIAS_DB_PASSWORD is not set. The stack refuses to start without it (no default password exists in this repository)."
+    [ -d "$APP_DIR" ] || die "ILIAS code not found at ${APP_DIR}; the image did not install ILIAS."
+    [ -f "$TPL_DIR/ilias.ini.php" ] || die "Template ${TPL_DIR}/ilias.ini.php is missing from the image."
 
-MAX_RETRIES=60
-RETRY_COUNT=0
-
-while ! nc -z "${ILIAS_DB_HOST:-mysql}" "${ILIAS_DB_PORT:-3306}" 2>/dev/null; do
-    RETRY_COUNT=$((RETRY_COUNT + 1))
-    if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
-        echo "[entrypoint] ERROR: MySQL not reachable after ${MAX_RETRIES} retries"
-        exit 1
+    up_mb="$(mb_of "$PHP_UPLOAD_MAX_FILESIZE")"
+    post_mb="$(mb_of "$PHP_POST_MAX_SIZE")"
+    if [ -n "$up_mb" ] && [ -n "$post_mb" ] && [ "$post_mb" -le "$up_mb" ]; then
+        die "PHP_POST_MAX_SIZE (${PHP_POST_MAX_SIZE}) must be greater than PHP_UPLOAD_MAX_FILESIZE (${PHP_UPLOAD_MAX_FILESIZE})."
     fi
-    echo "[entrypoint] MySQL not ready, retry ${RETRY_COUNT}/${MAX_RETRIES}..."
-    sleep 2
-done
-
-echo "[entrypoint] MySQL is reachable."
-
-# ------------------------------------------------------------------
-# 2. Generate runtime config files from templates + env vars
-# ------------------------------------------------------------------
-CONFIG_DIR="${ILIAS_DATA_DIR:-/var/www/ilias-data}/config"
-
-# Ensure config dir exists
-mkdir -p "$CONFIG_DIR"
-
-# Generate ilias.ini.php
-echo "[entrypoint] Generating ilias.ini.php..."
-cat > "$CONFIG_DIR/ilias.ini.php" << INI
-; ILIAS Global Configuration - Auto-generated by docker-entrypoint.sh
-; Domain: ${ILIAS_DOMAIN:-ecampus.abs-univ.com}
-
-[server]
-http_path = "${ILIAS_PROTOCOL:-https}://${ILIAS_DOMAIN:-ecampus.abs-univ.com}"
-absolute_path = "/var/www/ilias"
-presetting = ""
-
-[clients]
-path = "public/data"
-inifile = "client.ini.php"
-datadir = "${ILIAS_DATA_DIR:-/var/www/ilias-data}"
-default = "abs"
-list = "abs"
-
-[setup]
-pass = "${ILIAS_SETUP_PASS:-AbsUni2025Setup!}"
-
-[tools]
-convert = "/usr/bin/convert"
-zip = "/usr/bin/zip"
-unzip = "/usr/bin/unzip"
-java = "/usr/bin/java"
-ffmpeg = "/usr/bin/ffmpeg"
-wkhtmltopdf = "/usr/bin/wkhtmltopdf"
-nodejs = "/usr/bin/node"
-
-[log]
-path = "${ILIAS_LOG_DIR:-/var/www/ilias-data/logs}"
-file = "ilias.log"
-enabled = "$(env_val ILIAS_ENABLE_LOG 1)"
-level = "$(env_val ILIAS_LOG_LEVEL WARNING)"
-error_path = "${ILIAS_LOG_DIR:-/var/www/ilias-data/logs}/errors"
-
-[security]
-session_cookie_httponly = "1"
-session_cookie_secure = "1"
-session_use_strict_mode = "1"
-csrf_enabled = "1"
-password_min_length = "8"
-password_require_uppercase = "1"
-password_require_lowercase = "1"
-password_require_number = "1"
-password_require_special = "0"
-account_lockout_enabled = "1"
-account_lockout_max_attempts = "5"
-account_lockout_duration = "900"
-registration_captcha = "1"
-
-[mail]
-mail_protocol = "smtp"
-mail_host = "${ILIAS_SMTP_HOST:-mailhog}"
-mail_port = "$(env_val ILIAS_SMTP_PORT 1025)"
-mail_username = "${ILIAS_SMTP_USERNAME:-}"
-mail_password = "${ILIAS_SMTP_PASSWORD:-}"
-mail_encryption = "${ILIAS_SMTP_ENCRYPTION:-none}"
-mail_from_address = "${ILIAS_MAIL_FROM_ADDRESS:-noreply@ecampus.abs-univ.com}"
-mail_from_name = "${ILIAS_MAIL_FROM_NAME:-eCampus ABS University}"
-mail_use_auth = "0"
-mail_bounce_address = "${ILIAS_BOUNCE_ADDRESS:-bounce@ecampus.abs-univ.com}"
-
-[language]
-default_language = "fr"
-default_user_language = "fr"
-available_languages = "fr,en,ar"
-language_switch = "1"
-fallback_language = "en"
-
-[authentication]
-auth_method = "passwd"
-session_timeout = "3600"
-remember_me_days = "7"
-password_hash = "argon2id"
-
-[email_notification]
-email_notifications_enabled = "1"
-notify_new_message = "1"
-notify_course_status = "1"
-notify_task_reminder = "1"
-notify_assessment_result = "1"
-notify_calendar_event = "1"
-notify_user_registered = "1"
-
-[search]
-search_engine = "lucene"
-search_full_text = "1"
-search_index_path = "/var/www/ilias-data/index"
-
-[upload]
-upload_max_size = "256"
-upload_allowed_extensions = "pdf,doc,docx,xls,xlsx,ppt,pptx,zip,tar,gz,jpg,jpeg,png,gif,mp4,mp3,avi,webm,scss,less,css,js,html,svg,odt,ods"
-upload_chunked = "1"
-upload_chunk_size = "10"
-
-[repository]
-repository_default_view = "session"
-repository_scorm_enabled = "1"
-repository_h5p_enabled = "1"
-repository_ims_enabled = "1"
-repository_adaptive_enabled = "1"
-
-[certificate]
-certificate_pdf_generator = "wkhtmltopdf"
-
-[export_import]
-export_enabled = "1"
-import_enabled = "1"
-export_formats = "xml,zip,scorm,ims"
-import_max_size = "256"
-
-[admin]
-admin_email = "admin@ecampus.abs-univ.com"
-admin_notification_email = "admin@ecampus.abs-univ.com"
-
-[data_protection]
-gdpr_enabled = "1"
-gdpr_data_retention_days = "730"
-ip_anonymization = "1"
-cookie_consent = "1"
-cookie_consent_text = "Ce site utilise des cookies pour améliorer votre expérience d'apprentissage."
-
-[caching]
-cache_enabled = "1"
-cache_type = "files"
-cache_lifetime = "3600"
-
-[authentication_ldap]
-sso_enabled = "0"
-sso_server = "ldap.abs-univ.com"
-sso_port = "389"
-sso_base_dn = "dc=abs-univ,dc=com"
-sso_user_dn_template = "uid=%s,ou=users,dc=abs-univ,dc=com"
-sso_search_filter = "(&(objectClass=inetOrgPerson)(uid=%s))"
-sso_sync_on_login = "1"
-sso_attribute_map_login = "uid"
-sso_attribute_map_firstname = "givenName"
-sso_attribute_map_lastname = "sn"
-sso_attribute_map_email = "mail"
-
-[skills]
-skills_enabled = "1"
-skills_visibility = "all"
-skills_rating_scale = "1-5"
-skills_can_self_assess = "1"
-skills_can_request_validation = "1"
-
-[competencies]
-competencies_enabled = "1"
-competency_assessment_method = "self_and_peer"
-competency_show_progress = "1"
-competency_auto_advance = "0"
-
-[grade_scale]
-grade_scale_default = "0-20"
-grade_scale_pass_threshold = "10"
-grade_scale_display_decimals = "2"
-grade_scale_letters_enabled = "1"
-
-[learning_progress]
-learning_progress_enabled = "1"
-learning_progress_show_percentage = "1"
-learning_progress_estimate_time = "1"
-learning_progress_track_time_spent = "1"
-
-[portfolio]
-portfolio_enabled = "1"
-portfolio_max_size_per_user = "500"
-portfolio_sharing_enabled = "1"
-portfolio_public_access = "0"
-
-[survey]
-survey_enabled = "1"
-survey_anonymous = "1"
-survey_results_visible_after_close = "1"
-survey_email_invite = "1"
-
-[certificate]
-certificate_enabled = "1"
-certificate_template_dir = "/var/www/ilias/templates/certificates"
-certificate_pdf_generator = "wkhtmltopdf"
-certificate_auto_issue = "1"
-
-[group]
-group_enabled = "1"
-group_allow_self_enrollment = "1"
-group_max_members = "0"
-group_show_members = "1"
-group_chat_enabled = "1"
-
-[exercise]
-exercise_enabled = "1"
-exercise_allow_resubmission = "1"
-exercise_max_file_size = "256"
-exercise_plagiarism_check = "0"
-
-[forum]
-forum_enabled = "1"
-forum_max_attachment_size = "10"
-forum_allow_anonymous = "0"
-forum_email_notification = "1"
-
-[chatroom]
-chatroom_enabled = "1"
-chatroom_max_participants = "50"
-chatroom_log_retention_days = "90"
-
-[blog]
-blog_enabled = "1"
-blog_allow_comments = "1"
-blog_public_read = "0"
-
-[wiki]
-wiki_enabled = "1"
-wiki_allow_version_history = "1"
-wiki_max_pages_per_course = "100"
-
-[glossary]
-glossary_enabled = "1"
-glossary_allow_user_terms = "1"
-glossary_moderation_required = "1"
-
-[webdav]
-webdav_enabled = "1"
-webdav_max_file_size = "256"
-webdav_allowed_extensions = "pdf,doc,docx,xls,xlsx,ppt,pptx,zip,tar,gz,jpg,jpeg,png,gif,mp4,mp3,avi,webm,odt,ods"
-
-[mail]
-mail_enabled = "1"
-mail_allow_attachments = "1"
-mail_max_attachment_size = "10"
-mail_bcc_self = "1"
-
-[learning_context]
-learning_context_enabled = "1"
-learning_context_auto_create = "0"
-
-[open_url]
-open_url_enabled = "1"
-open_url_max_url_length = "2048"
-
-[repository]
-repository_scorm_enabled = "1"
-repository_h5p_enabled = "1"
-repository_ims_enabled = "1"
-repository_adaptive_enabled = "1"
-repository_max_object_size = "512"
-
-[calendar]
-calendar_enabled = "1"
-calendar_allow_user_events = "1"
-calendar_share_with_course = "1"
-
-[tasks]
-tasks_enabled = "1"
-tasks_allow_due_dates = "1"
-tasks_priority_levels = "3"
-
-[news]
-news_enabled = "1"
-news_allow_comments = "1"
-news_max_items = "10"
-news_email_digest = "0"
-INI
-
-# Generate client.ini.php
-echo "[entrypoint] Generating client.ini.php..."
-cat > "$CONFIG_DIR/client.ini.php" << INICLIENT
-; ILIAS Client Configuration - ABS University
-; Auto-generated by docker-entrypoint.sh
-
-[general]
-client_id = "abs"
-client_display_name = "ABS University Business School - eCampus"
-client_short_name = "ABS eCampus"
-client_logo = "images/abs-logo.png"
-client_description = "Plateforme eLearning de l'ABS University Business School"
-client_support_email = "support@ecampus.abs-univ.com"
-
-[login]
-login_title = "ABS University Business School"
-login_subtitle = "eCampus - Plateforme d'Enseignement à Distance"
-login_hide_client_selection = "1"
-login_show_password_reset = "1"
-login_show_registration = "1"
-registration_mode = "mail"
-registration_require_email_verification = "1"
-registration_auto_approve = "0"
-registration_mail_subject = "Bienvenue sur l'eCampus ABS University"
-
-[course]
-course_default_enrollment = "direct"
-course_allow_self_enrollment = "1"
-course_self_enrollment_requires_approval = "0"
-course_max_participants = "0"
-course_default_visibility = "logged_in"
-course_show_description = "1"
-
-[users]
-user_default_role = "user"
-user_available_departments = "Business Administration,Finance,Marketing,Human Resources,International Business,Law,Economics"
-profile_show_email = "1"
-profile_show_phone = "1"
-profile_show_address = "1"
-profile_show_avatar = "1"
-
-[assessment]
-assessment_default_grade_scale = "0-20"
-assessment_allow_self_assessment = "1"
-assessment_show_results_immediately = "1"
-assessment_allow_multiple_attempts = "1"
-assessment_default_time_limit = "0"
-assessment_randomize_questions = "0"
-
-[communication]
-forum_allow_attachments = "1"
-forum_max_attachments = "5"
-forum_max_attachment_size = "10"
-forum_default_sort = "creation_date_desc"
-news_allow_comments = "1"
-news_max_items = "5"
-wiki_allow_editing = "1"
-wiki_allow_version_history = "1"
-
-[media]
-media_library_enabled = "1"
-media_library_max_size = "500"
-video_html5_enabled = "1"
-video_max_duration = "3600"
-audio_html5_enabled = "1"
-audio_max_duration = "1800"
-
-[storage]
-storage_limit_per_user = "1024"
-storage_limit_per_course = "5120"
-trash_retention_days = "30"
-trash_auto_purge = "1"
-
-[layout]
-system_style = "Roxis"
-enable_system_styles = "1"
-default_language = "fr"
-
-[plugin]
-plugins_enabled = "scorm2004,h5p,forum,calendar,tasks,glossary,quiz,portfolio,chatroom,webdav,mail,news,blog,wiki,exercise,surveymanager,certificate,open_url,learning_context,repository,group,feedback"
-
-[sso]
-sso_enabled = "0"
-sso_server = "ldap.abs-univ.com"
-sso_port = "389"
-sso_base_dn = "dc=abs-univ,dc=com"
-sso_user_dn_template = "uid=%s,ou=users,dc=abs-univ,dc=com"
-sso_bind_user = "cn=admin,dc=abs-univ,dc=com"
-sso_search_filter = "(&(objectClass=inetOrgPerson)(uid=%s))"
-sso_sync_on_login = "1"
-sso_attribute_map_login = "uid"
-sso_attribute_map_firstname = "givenName"
-sso_attribute_map_lastname = "sn"
-sso_attribute_map_email = "mail"
-sso_attribute_map_department = "ou"
-sso_group_dn = "ou=groups,dc=abs-univ,dc=com"
-sso_group_search_filter = "(memberUid=%s)"
-sso_group_admin = "cn=admins,ou=groups,dc=abs-univ,dc=com"
-sso_group_teacher = "cn=teachers,ou=groups,dc=abs-univ,dc=com"
-sso_group_student = "cn=students,ou=groups,dc=abs-univ,dc=com"
-sso_group_ta = "cn=teaching-assistants,ou=groups,dc=abs-univ,dc=com"
-sso_group_alumni = "cn=alumni,ou=groups,dc=abs-univ,dc=com"
-sso_group_researcher = "cn=researchers,ou=groups,dc=abs-univ,dc=com"
-sso_group_eassistant = "cn=e-assistants,ou=groups,dc=abs-univ,dc=com"
-
-[saml]
-saml_enabled = "$(env_val ILIAS_SAML_ENABLED 0)"
-saml_idp_entity_id = "${ILIAS_SAML_IDP_ENTITY_ID:-https://supabase.com/guest/project/YOUR_PROJECT_ID}"
-saml_idp_sso_login_url = "${ILIAS_SAML_IDP_SSO_LOGIN_URL:-https://YOUR_PROJECT_ID.supabase.co/auth/v1/saml}"
-saml_idp_sso_logout_url = "${ILIAS_SAML_IDP_SSO_LOGOUT_URL:-}"
-saml_idp_x509_cert = "${ILIAS_SAML_IDP_X509_CERT:-}"
-saml_sp_entity_id = "${ILIAS_SAML_SP_ENTITY_ID:-https://ecampus.abs-univ.com/saml/metadata}"
-saml_sp_assertion_consumer_service = "${ILIAS_SAML_SP_ACS_URL:-https://ecampus.abs-univ.com/saml/acs}"
-saml_sp_single_logout_service = "${ILIAS_SAML_SP_SLS_URL:-https://ecampus.abs-univ.com/saml/sls}"
-saml_nameid_format = "${ILIAS_SAML_NAMEID_FORMAT:-urn:oasis:names:tc:SAML:2.0:nameid-format:persistent}"
-saml_sign_assertions = "1"
-saml_sign_responses = "0"
-saml_name_attribute = "${ILIAS_SAML_NAME_ATTRIBUTE:-email}"
-saml_attribute_map_login = "${ILIAS_SAML_ATTR_LOGIN:-uid}"
-saml_attribute_map_firstname = "${ILIAS_SAML_ATTR_FIRSTNAME:-givenName}"
-saml_attribute_map_lastname = "${ILIAS_SAML_ATTR_LASTNAME:-familyName}"
-saml_attribute_map_email = "${ILIAS_SAML_ATTR_EMAIL:-email}"
-saml_create_users = "${ILIAS_SAML_CREATE_USERS:-1}"
-saml_update_user_attributes = "${ILIAS_SAML_UPDATE_USERS:-1}"
-
-; SAML group mappings (must match Supabase IdP groups)
-saml_group_admin = "saml_admins"
-saml_group_teacher = "saml_teachers"
-saml_group_student = "saml_students"
-saml_group_ta = "saml_teaching_assistants"
-saml_group_alumni = "saml_alumni"
-saml_group_researcher = "saml_researchers"
-saml_group_eassistant = "saml_eassistants"
-saml_group_bind_admin = "SAML Admins"
-saml_group_bind_teacher = "SAML Teachers"
-saml_group_bind_student = "SAML Students"
-saml_group_bind_ta = "Teaching Assistant"
-saml_group_bind_alumni = "SAML Alumni"
-saml_group_bind_researcher = "SAML Researchers"
-saml_group_bind_eassistant = "E-Assistant"
-
-[security]
-registration_captcha = "1"
-captcha_type = "recaptcha"
-recaptcha_site_key = ""
-recaptcha_secret_key = ""
-password_min_length = "8"
-password_require_uppercase = "1"
-password_require_lowercase = "1"
-password_require_number = "1"
-password_require_special = "0"
-account_lockout_enabled = "1"
-account_lockout_max_attempts = "5"
-account_lockout_duration = "900"
-csrf_enabled = "1"
-
-[cron]
-cron_jobs_enabled = "1"
-cron_user = "admin"
-cron_client = "abs"
-
-[skills]
-skills_enabled = "1"
-skills_visibility = "all"
-skills_rating_scale = "1-5"
-skills_can_self_assess = "1"
-skills_can_request_validation = "1"
-
-[competencies]
-competencies_enabled = "1"
-competency_assessment_method = "self_and_peer"
-competency_show_progress = "1"
-competency_auto_advance = "0"
-
-[grade_scale]
-grade_scale_default = "0-20"
-grade_scale_pass_threshold = "10"
-grade_scale_display_decimals = "2"
-grade_scale_letters_enabled = "1"
-
-[learning_progress]
-learning_progress_enabled = "1"
-learning_progress_show_percentage = "1"
-learning_progress_estimate_time = "1"
-learning_progress_track_time_spent = "1"
-
-[portfolio]
-portfolio_enabled = "1"
-portfolio_max_size_per_user = "500"
-portfolio_sharing_enabled = "1"
-portfolio_public_access = "0"
-
-[survey]
-survey_enabled = "1"
-survey_anonymous = "1"
-survey_results_visible_after_close = "1"
-survey_email_invite = "1"
-
-[certificate]
-certificate_enabled = "1"
-certificate_template_dir = "/var/www/ilias/templates/certificates"
-certificate_pdf_generator = "wkhtmltopdf"
-certificate_auto_issue = "1"
-
-[group]
-group_enabled = "1"
-group_allow_self_enrollment = "1"
-group_max_members = "0"
-group_show_members = "1"
-group_chat_enabled = "1"
-
-[exercise]
-exercise_enabled = "1"
-exercise_allow_resubmission = "1"
-exercise_max_file_size = "256"
-exercise_plagiarism_check = "0"
-
-[forum]
-forum_enabled = "1"
-forum_max_attachment_size = "10"
-forum_allow_anonymous = "0"
-forum_email_notification = "1"
-
-[chatroom]
-chatroom_enabled = "1"
-chatroom_max_participants = "50"
-chatroom_log_retention_days = "90"
-
-[blog]
-blog_enabled = "1"
-blog_allow_comments = "1"
-blog_public_read = "0"
-
-[wiki]
-wiki_enabled = "1"
-wiki_allow_version_history = "1"
-wiki_max_pages_per_course = "100"
-
-[glossary]
-glossary_enabled = "1"
-glossary_allow_user_terms = "1"
-glossary_moderation_required = "1"
-
-[webdav]
-webdav_enabled = "1"
-webdav_max_file_size = "256"
-webdav_allowed_extensions = "pdf,doc,docx,xls,xlsx,ppt,pptx,zip,tar,gz,jpg,jpeg,png,gif,mp4,mp3,avi,webm,odt,ods"
-
-[mail]
-mail_enabled = "1"
-mail_allow_attachments = "1"
-mail_max_attachment_size = "10"
-mail_bcc_self = "1"
-
-[learning_context]
-learning_context_enabled = "1"
-learning_context_auto_create = "0"
-
-[open_url]
-open_url_enabled = "1"
-open_url_max_url_length = "2048"
-
-[repository]
-repository_scorm_enabled = "1"
-repository_h5p_enabled = "1"
-repository_ims_enabled = "1"
-repository_adaptive_enabled = "1"
-repository_max_object_size = "512"
-
-[calendar]
-calendar_enabled = "1"
-calendar_allow_user_events = "1"
-calendar_share_with_course = "1"
-
-[tasks]
-tasks_enabled = "1"
-tasks_allow_due_dates = "1"
-tasks_priority_levels = "3"
-
-[news]
-news_enabled = "1"
-news_allow_comments = "1"
-news_max_items = "10"
-news_email_digest = "0"
-INICLIENT
-
-# Generate ilServer.properties
-echo "[entrypoint] Generating ilServer.properties..."
-cat > "$CONFIG_DIR/ilServer.properties" << RPC
-; ILIAS Java RPC Server Config - Auto-generated
-[Server]
-IpAddress = $(env_val ILIAS_RPC_HOST 127.0.0.1)
-Port = $(env_val ILIAS_RPC_PORT 11111)
-IndexPath = /var/www/ilias-data/index
-LogFile = /var/www/ilias-data/logs/ilServer.log
-LogLevel = WARN
-NumThreads = 1
-RamBufferSize = 256
-IndexMaxFileSizeMB = 500
-
-[Client1]
-ClientId = abs
-NicId = 0
-IliasIniPath = /config/ilias.ini.php
-
-[ServerOptions]
-MaxFileDescriptors = 1024
-GCInterval = 60
-MaxDocSize = 10485760
-MinimizeMemoryUsage = false
-ThreadPriority = 5
-Daemonize = false
-RPC
-
-# ------------------------------------------------------------------
-# 3. Copy configs to expected ILIAS locations
-# ------------------------------------------------------------------
-echo "[entrypoint] Copying configs..."
-mkdir -p /var/www/ilias-data
-
-# Copy to ILIAS root (ILIAS expects config in specific locations)
-cp -f "$CONFIG_DIR/ilias.ini.php" /var/www/ilias/ilias.ini.php
-cp -f "$CONFIG_DIR/client.ini.php" /var/www/ilias-data/client.ini.php
-
-# ------------------------------------------------------------------
-# 4. Set file permissions
-# ------------------------------------------------------------------
-echo "[entrypoint] Setting permissions..."
-chown -R www-data:www-data /var/www/ilias
-chown -R www-data:www-data /var/www/ilias-data
-chmod -R 775 /var/www/ilias-data
-chmod 664 /var/www/ilias/ilias.ini.php
-chmod 664 /var/www/ilias-data/client.ini.php
-
-# Create error log directory
-mkdir -p /var/www/ilias-data/logs/errors
-chown -R www-data:www-data /var/www/ilias-data/logs
-
-# ------------------------------------------------------------------
-# 5. Check if ILIAS is already installed
-# ------------------------------------------------------------------
-if [ -f "/var/www/ilias/heartbeat.php" ] && [ -f "/var/www/ilias/heartbeat.json" ]; then
-    echo "[entrypoint] ILIAS already installed. Skipping setup."
-else
-    echo "[entrypoint] ILIAS not installed. Running initial setup..."
-
-    # Expand env vars in minimal-config.json template
-    echo "[entrypoint] Expanding env vars in minimal-config.json..."
-    envsubst < /var/www/ilias-data/config/minimal-config.json.template > "$CONFIG_DIR/minimal-config.json"
-
-    # Run ILIAS setup via CLI
-    /usr/local/bin/php /var/www/ilias/cli/setup.php \
-        --setup \
-        --config "$CONFIG_DIR/minimal-config.json" \
-        2>&1 | tee /var/www/ilias-data/logs/setup.log
-
-    # ------------------------------------------------------------------
-    # 5a. Create cron user (ILIAS CLI requires a dedicated cron user)
-    # ------------------------------------------------------------------
-    echo "[entrypoint] Creating cron user..."
-    ILIAS_ADMIN_PASSWORD="${ILIAS_ADMIN_PASSWORD:-AbsUniRoot2025!}"
-    /usr/local/bin/php /var/www/ilias/cli/user-admin.php \
-        create cron_user "Cron Service" "" "cron@ecampus.abs-univ.com" \
-        --password="${ILIAS_ADMIN_PASSWORD}" \
-        --role admin \
-        2>&1 | tee /var/www/ilias-data/logs/cron-user.log || true
-
-    # ------------------------------------------------------------------
-    # 5b. Change root admin password from default "homer"
-    # ------------------------------------------------------------------
-    echo "[entrypoint] Setting root admin password..."
-    /usr/local/bin/php /var/www/ilias/cli/user-admin.php \
-        change-password root \
-        "${ILIAS_ADMIN_PASSWORD}" \
-        2>&1 | tee /var/www/ilias-data/logs/root-pass.log || true
-
-    # ------------------------------------------------------------------
-    # 5c. Configure RPC server settings in database (ILIAS 11 removed admin UI)
-    # ------------------------------------------------------------------
-    echo "[entrypoint] Configuring RPC server settings..."
-    RPC_HOST="$(env_val ILIAS_RPC_HOST ilias-rpc)"
-    RPC_PORT="$(env_val ILIAS_RPC_PORT 11111)"
-    mysql -h mysql -u ilias_abs -p"${ILIAS_DB_PASSWORD}" ilias_abs \
-        -e "INSERT INTO settings (froname, value) VALUES ('rpc_server_host', '${RPC_HOST}')
-        ON DUPLICATE KEY UPDATE value = '${RPC_HOST}';" \
-        2>&1 | tee /var/www/ilias-data/logs/rpc-settings.log || true
-    mysql -h mysql -u ilias_abs -p"${ILIAS_DB_PASSWORD}" ilias_abs \
-        -e "INSERT INTO settings (froname, value) VALUES ('rpc_server_port', '${RPC_PORT}')
-        ON DUPLICATE KEY UPDATE value = '${RPC_PORT}';" \
-        2>&1 | tee /var/www/ilias-data/logs/rpc-settings.log || true
-fi
-
-# ------------------------------------------------------------------
-# 6. Run maintenance mode check
-# ------------------------------------------------------------------
-if [ "$(env_val ILIAS_MAINTENANCE_MODE 0)" = "1" ]; then
-    echo "[entrypoint] Maintenance mode ENABLED"
-    mkdir -p /var/www/ilias/Customizing/global
-    cat > /var/www/ilias/Customizing/global/README << EOF
-; Maintenance Mode
-; $(env_val ILIAS_MAINTENANCE_MSG "eCampus is under maintenance. Try again later.")
-EOF
-fi
-
-# ------------------------------------------------------------------
-# 7. Java RPC server — started by ilias-rpc container (not here)
-#    The entrypoint only generates ilServer.properties; the dedicated
-#    RPC container picks it up from the shared config volume.
-# ------------------------------------------------------------------
-echo "[entrypoint] RPC config generated at $CONFIG_DIR/ilServer.properties"
-echo "[entrypoint] ilias-rpc container will start the Java server."
-
-# ------------------------------------------------------------------
-# 7. Apply PHP-FPM settings from environment variables
-# ------------------------------------------------------------------
-echo "[entrypoint] Applying PHP-FPM settings..."
-PHP_FPM_CONF="/usr/local/etc/php-fpm.d/www.conf"
-if [ -f "$PHP_FPM_CONF" ]; then
-    MEMORY_LIMIT="$(env_val PHP_MEMORY_LIMIT 512M)"
-    UPLOAD_MAX="$(env_val PHP_UPLOAD_MAX_FILESIZE 256M)"
-    POST_MAX="$(env_val PHP_POST_MAX_SIZE 256M)"
-    MAX_EXEC="$(env_val PHP_MAX_EXECUTION_TIME 600)"
-    for setting in memory_limit upload_max_filesize post_max_size max_execution_time; do
-        case "$setting" in
-            memory_limit) val="$MEMORY_LIMIT" ;;
-            upload_max_filesize) val="$UPLOAD_MAX" ;;
-            post_max_size) val="$POST_MAX" ;;
-            max_execution_time) val="$MAX_EXEC" ;;
-        esac
-        key="php_admin_value[$setting]"
-        if grep -q "^${key}=" "$PHP_FPM_CONF" 2>/dev/null; then
-            sed -i "s|^${key}=.*|${key} = ${val}|" "$PHP_FPM_CONF"
-        else
-            echo "${key} = ${val}" >> "$PHP_FPM_CONF"
-        fi
+}
+
+# ---------------------------------------------------------------------------
+# 2. Wait for the database
+# ---------------------------------------------------------------------------
+wait_for_db() {
+    host="$ILIAS_DB_HOST"
+    port="$ILIAS_DB_PORT"
+    i=0
+    log "waiting for database at ${host}:${port}"
+    while ! nc -z "$host" "$port" 2>/dev/null; do
+        i=$((i + 1))
+        [ "$i" -lt 60 ] || die "database ${host}:${port} unreachable after 60 attempts (120 s)"
+        sleep 2
     done
-    echo "[entrypoint] PHP-FPM settings applied: memory=$MEMORY_LIMIT, upload=$UPLOAD_MAX"
-fi
+    log "database is reachable"
+}
 
-# ------------------------------------------------------------------
-# 8. Apply Redis session handler + OPcache settings
-# ------------------------------------------------------------------
-echo "[entrypoint] Applying Redis session handler + OPcache..."
-SESSION_HANDLER="$(env_val SESSION_HANDLER files)"
-SESSION_REDIS_HOST="$(env_val REDIS_HOST ilias-redis)"
-SESSION_REDIS_PORT="$(env_val REDIS_PORT 6379)"
-SESSION_REDIS_PREFIX="$(env_val SESSION_REDIS_PREFIX ilias_sess:)"
+# ---------------------------------------------------------------------------
+# 3. Directories and ownership
+# ---------------------------------------------------------------------------
+prepare_directories() {
+    for d in files tmp logs index certificates exports imports webdav config; do
+        mkdir -p "${ILIAS_DATA_DIR}/${d}"
+    done
+    mkdir -p "${ILIAS_LOG_DIR}"
 
-if [ "$SESSION_HANDLER" = "redis" ]; then
-    cat > /usr/local/etc/php/conf.d/redis-session.ini << PHPINI
-session.save_handler = redis
-session.save_path = "tcp://${SESSION_REDIS_HOST}:${SESSION_REDIS_PORT}"
-session.cookie_httponly = 1
-session.cookie_secure = 1
-session.use_strict_mode = 1
-session.gc_maxlifetime = 3600
-PHPINI
-    echo "[entrypoint] Redis session handler configured: ${SESSION_REDIS_HOST}:${SESSION_REDIS_PORT}"
+    # Client configuration and internal data live inside the docroot in ILIAS 11
+    # ([clients] path = "public/data"); uploaded files live outside it.
+    mkdir -p "${APP_DIR}/public/data"
+    PLUGIN_ROOT="${APP_DIR}/public/Customizing/global/plugins"
+    mkdir -p "$PLUGIN_ROOT"
+
+    # ILIAS's installer will not continue unless the web user can create files
+    # in the repository root ("Can create files in '/var/www/ilias'... FAILED"),
+    # so that one directory is writable. Everything under it except the three
+    # trees below stays read-only: a writable docroot is how a PHP tree gets
+    # replaced. composer writes the classmap as root in sync-plugins.sh.
+    chown "$WEB_USER:$WEB_USER" "$APP_DIR"
+    chown -R "$WEB_USER:$WEB_USER" "$ILIAS_DATA_DIR" "${APP_DIR}/public/data" "${APP_DIR}/public/Customizing"
+    chmod -R u+rwX,g+rwX "$ILIAS_DATA_DIR" "${APP_DIR}/public/data" "${APP_DIR}/public/Customizing"
+    chmod 2775 "$ILIAS_DATA_DIR" "${APP_DIR}/public/data" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# 4. ini files
+# ---------------------------------------------------------------------------
+# Copy the [setup] block from the existing ilias.ini.php into the freshly
+# rendered one. The setup program owns that hash; regenerating it from an
+# environment variable would break the setup context on every restart.
+carry_over_setup_block() {
+    target="$1"
+    [ -f "${APP_DIR}/ilias.ini.php" ] || return 0
+    block="$(awk '/^\[/ { keep = ($0 == "[setup]") } keep' "${APP_DIR}/ilias.ini.php")"
+    [ -n "$block" ] || return 0
+    printf '\n%s\n' "$block" >> "$target"
+}
+
+render_ilias_ini() {
+    tmp="${APP_DIR}/.ilias.ini.php.new"
+    envsubst '${ILIAS_HTTP_PATH} ${ILIAS_TIMEZONE} ${ILIAS_DATA_DIR} ${ILIAS_CLIENT_ID} ${ILIAS_LOG_DIR} ${ILIAS_LOG_LEVEL}' \
+        < "${TPL_DIR}/ilias.ini.php" > "$tmp"
+    carry_over_setup_block "$tmp"
+    install -m 640 -o "$WEB_USER" -g "$WEB_USER" "$tmp" "${APP_DIR}/ilias.ini.php"
+    rm -f "$tmp"
+    log "ilias.ini.php rendered (http_path=${ILIAS_HTTP_PATH})"
+}
+
+# Replace one key inside one section of an ini file, creating the section if it
+# is absent. Used for values that change between deploys but must not reset the
+# [system] ids ILIAS wrote during setup.
+#
+# Two properties are load-bearing, and a real first boot failed on both:
+#   * ILIAS writes client.ini.php with CRLF line endings, so a section match must
+#     tolerate the trailing \r. Without it "[db]" is never found, a second [db]
+#     section is appended holding only the first key, and PHP reads the later
+#     one: empty db user, "Access denied for user ''@...", login.php -> error.php.
+#   * the target section can be the last one in the file, so an absent key has to
+#     be appended at that section's end even when no following header exists.
+set_ini_key() {
+    file="$1"; section="$2"; key="$3"; value="$4"
+
+    if [ ! -f "$file" ]; then
+        printf '[%s]\n%s = "%s"\n' "$section" "$key" "$value" > "$file"
+        return 0
+    fi
+
+    # Keep the file's own line ending instead of mixing LF into a CRLF file.
+    cr=""
+    if grep -q "$(printf '\r')" "$file" 2>/dev/null; then cr="$(printf '\r')"; fi
+
+    tmp="${file}.tmp.$$"
+    awk -v sect="[${section}]" -v key="$key" -v val="$value" -v crlf="$cr" '
+        function emit() {
+            out = key " = \"" val "\"" crlf
+            print out
+        }
+        {
+            line = $0
+            sub(/\r$/, "", line)
+        }
+        line ~ /^\[[^]]*\]$/ {
+            if (in_sect && !done) { emit(); done = 1 }
+            if (line == sect) { in_sect = 1; seen = 1 } else { in_sect = 0 }
+            print
+            next
+        }
+        in_sect && !done && line ~ ("^" key "[ \t]*=") { emit(); done = 1; next }
+        { print }
+        END {
+            if (!done && seen) { emit(); done = 1 }
+            if (!seen) { print ""; print sect; emit() }
+        }
+    ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+
+    # Rewrite in place: replacing the inode would drop the owner and mode that
+    # the installer set on this file.
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+}
+
+render_client_ini() {
+    client_dir="${APP_DIR}/public/data/${ILIAS_CLIENT_ID}"
+    client_ini="${client_dir}/client.ini.php"
+    mkdir -p "$client_dir"
+
+    if [ -f "$client_ini" ]; then
+        # Installed already: update only the values this stack owns, so the
+        # [system] ids and any local change survive a redeploy.
+        set_ini_key "$client_ini" db host "$ILIAS_DB_HOST"
+        set_ini_key "$client_ini" db port "$ILIAS_DB_PORT"
+        set_ini_key "$client_ini" db user "$ILIAS_DB_USER"
+        set_ini_key "$client_ini" db pass "${ILIAS_DB_PASSWORD}"
+        set_ini_key "$client_ini" db name "$ILIAS_DB_NAME"
+        set_ini_key "$client_ini" client access "$ILIAS_CLIENT_ACCESS"
+        set_ini_key "$client_ini" language default "$ILIAS_DEFAULT_LANGUAGE"
+        set_ini_key "$client_ini" session expire "$ILIAS_SESSION_EXPIRE"
+        chown "$WEB_USER:$WEB_USER" "$client_ini"
+        chmod 660 "$client_ini"
+        log "client.ini.php updated in place (db, access, language, session)"
+        return 0
+    fi
+
+    # No client.ini.php: ILIAS is not installed. Fabricating one from the
+    # template here would be a lie that also silences the install gate - the next
+    # start would see the file, conclude the site is installed, and never run
+    # cli/setup.php install, even with ILIAS_AUTO_INSTALL=1. Setup creates this
+    # file (with the [system] ids); until it has, there is nothing to patch.
+    log "no client configuration at ${client_ini} - ILIAS is not installed, nothing to patch"
+}
+
+# ---------------------------------------------------------------------------
+# 5. First installation
+# ---------------------------------------------------------------------------
+# The caller decides whether this is a first installation, because the order
+# matters: setup must create client.ini.php itself (it writes the [system] ids
+# too), and only afterwards does render_client_ini patch the keys we own.
+# Rendering the file first and then asking "does it exist?" is how a container
+# starts without ever installing ILIAS.
+#
+# The decision is opt-in (ILIAS_AUTO_INSTALL=1). A missing client.ini.php on its
+# own is not a reason to install: after a restore from an older dump, a pointed
+# volume, or a half-finished migration it is a symptom, and installing over it
+# is a migration nobody asked for.
+maybe_install() {
+    [ "${1:-0}" = "1" ] || return 0
+    [ -f "${APP_DIR}/cli/setup.php" ] || die "cli/setup.php is missing; this image does not contain an ILIAS 11 code tree."
+    command -v su-exec >/dev/null 2>&1 || die "su-exec is missing; the setup cannot drop to ${WEB_USER}."
+
+    # Not under ${ILIAS_DATA_DIR}: ILIAS 11's HasConfigReader::isConfigInRoot()
+    # is a plain prefix comparison against ${APP_DIR}, so /var/www/ilias-data/...
+    # counts as "in the webroot" and setup aborts with "Thou shall not put your
+    # config file in the webroot!!". /opt/ecampus is outside that prefix.
+    mkdir -p /opt/ecampus/tmp
+    setup_json="/opt/ecampus/tmp/setup.json"
+    envsubst '${ILIAS_CLIENT_ID} ${ILIAS_TIMEZONE} ${ILIAS_DB_HOST} ${ILIAS_DB_PORT} ${ILIAS_DB_NAME} ${ILIAS_DB_USER} ${ILIAS_DB_PASSWORD} ${ILIAS_DATA_DIR} ${ILIAS_HTTP_PATH} ${ILIAS_CLIENT_DESCRIPTION} ${ILIAS_SUPPORT_EMAIL} ${ILIAS_LOG_DIR}' \
+        < "${TPL_DIR}/minimal-config.json" > "$setup_json"
+    # Setup runs as ${WEB_USER}, so that user must be able to read it; 600 keeps
+    # the database password out of every other account in the container.
+    chown "$WEB_USER" "$setup_json"
+    chmod 600 "$setup_json"
+
+    log "no client configuration found: running cli/setup.php install"
+    # Run as the web user, as the ILIAS installation guide requires, so the
+    # directories setup creates are writable by the process that serves pages.
+    su-exec "$WEB_USER" php "${APP_DIR}/cli/setup.php" install "$setup_json" --yes \
+        || { rm -f "$setup_json"; die "ILIAS setup failed; see the output above."; }
+    rm -f "$setup_json"
+
+    warn "ILIAS created its default root account during installation. Log in immediately and change that password (ECAMPUS-ADMIN-CONFIG.md section 2.1); this container does not set it."
+}
+
+# ---------------------------------------------------------------------------
+# 6. PHP limits and FPM pool
+# ---------------------------------------------------------------------------
+apply_php_settings() {
+    ini="/usr/local/etc/php/conf.d/zz-ecampus.ini"
+    {
+        printf '; Generated by docker-entrypoint.sh - do not edit inside the container.\n'
+        printf '; Values: ECAMPUS-ADMIN-CONFIG.md section 7.1.\n'
+        printf 'memory_limit = %s\n'            "$PHP_MEMORY_LIMIT"
+        printf 'upload_max_filesize = %s\n'     "$PHP_UPLOAD_MAX_FILESIZE"
+        printf 'post_max_size = %s\n'           "$PHP_POST_MAX_SIZE"
+        printf 'max_execution_time = %s\n'      "$PHP_MAX_EXECUTION_TIME"
+        printf 'max_input_time = %s\n'          "$PHP_MAX_EXECUTION_TIME"
+        printf 'max_input_vars = %s\n'          "$PHP_MAX_INPUT_VARS"
+        printf 'display_errors = Off\n'
+        printf 'log_errors = On\n'
+        printf 'error_log = %s/php-errors.log\n' "$ILIAS_LOG_DIR"
+        printf 'date.timezone = %s\n'           "$ILIAS_TIMEZONE"
+        printf 'upload_tmp_dir = %s/tmp\n'      "$ILIAS_DATA_DIR"
+        printf 'session.save_path = "%s/tmp"\n' "$ILIAS_DATA_DIR"
+        printf 'session.gc_maxlifetime = %s\n'  "$ILIAS_SESSION_EXPIRE"
+        printf 'session.cookie_secure = 1\n'
+        printf 'session.cookie_httponly = 1\n'
+        printf 'session.use_strict_mode = 1\n'
+        printf 'opcache.enable = %s\n'          "$OPCACHE_ENABLED"
+        printf 'opcache.enable_cli = 0\n'
+        printf 'opcache.memory_consumption = %s\n'      "$OPCACHE_MEMORY_CONSUMPTION"
+        printf 'opcache.max_accelerated_files = %s\n'   "$OPCACHE_MAX_ACCELERATED_FILES"
+        printf 'opcache.interned_strings_buffer = 16\n'
+        printf 'opcache.validate_timestamps = 1\n'
+        printf 'opcache.revalidate_freq = 2\n'
+        printf 'opcache.save_comments = 1\n'
+        if [ "$SESSION_HANDLER" = "redis" ]; then
+            printf 'session.save_handler = redis\n'
+            printf 'session.save_path = "tcp://%s:%s"\n' "$REDIS_HOST" "$REDIS_PORT"
+        fi
+    } > "$ini"
+    log "PHP limits applied: memory=${PHP_MEMORY_LIMIT} upload=${PHP_UPLOAD_MAX_FILESIZE} post=${PHP_POST_MAX_SIZE} exec=${PHP_MAX_EXECUTION_TIME}s input_vars=${PHP_MAX_INPUT_VARS}"
+}
+
+apply_fpm_settings() {
+    conf="/usr/local/etc/php-fpm.d/www.conf"
+    [ -f "$conf" ] || return 0
+    set_pool() {
+        key="$1"; value="$2"
+        if grep -q "^${key}[[:space:]]*=" "$conf"; then
+            sed -i "s|^${key}[[:space:]]*=.*|${key} = ${value}|" "$conf"
+        else
+            printf '%s = %s\n' "$key" "$value" >> "$conf"
+        fi
+    }
+    set_pool listen "9000"
+    set_pool pm "$PHP_FPM_PM"
+    set_pool pm.max_children "$PHP_FPM_PM_MAX_CHILDREN"
+    set_pool pm.start_servers "$PHP_FPM_PM_START_SERVERS"
+    set_pool pm.min_spare_servers "$PHP_FPM_PM_MIN_SPARE_SERVERS"
+    set_pool pm.max_spare_servers "$PHP_FPM_PM_MAX_SPARE_SERVERS"
+    set_pool clear_env "no"
+    log "PHP-FPM pool: ${PHP_FPM_PM}, max_children=${PHP_FPM_PM_MAX_CHILDREN}, listen=9000"
+}
+
+# ---------------------------------------------------------------------------
+# 7. Plugins
+# ---------------------------------------------------------------------------
+ensure_plugins() {
+    count="$(find "$PLUGIN_ROOT" -name plugin.php -type f 2>/dev/null | wc -l | tr -d ' ')"
+    log "plugin root ready at ${PLUGIN_ROOT} (${count} plugin.php file(s))"
+    if [ "${ILIAS_PLUGINS_SYNC:-0}" = "1" ]; then
+        if [ -x /opt/ecampus/sync-plugins.sh ]; then
+            log "ILIAS_PLUGINS_SYNC=1: applying the plugin manifest"
+            /opt/ecampus/sync-plugins.sh --apply || warn "plugin sync failed; the previous plugin set is still in place"
+        else
+            warn "ILIAS_PLUGINS_SYNC=1 but /opt/ecampus/sync-plugins.sh is missing from the image"
+        fi
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+main() {
+    preflight
+    wait_for_db
+    prepare_directories
+
+    client_ini="${APP_DIR}/public/data/${ILIAS_CLIENT_ID}/client.ini.php"
+    needs_install=0
+    if [ ! -f "$client_ini" ]; then
+        case "$ILIAS_AUTO_INSTALL" in
+            1|true|TRUE|yes|on)
+                needs_install=1
+                ;;
+            *)
+                warn "no client configuration at ${client_ini} and ILIAS_AUTO_INSTALL is not 1: starting without installing ILIAS."
+                warn "For a first deployment set ILIAS_AUTO_INSTALL=1 once, then turn it back off. Leaving it off is what stops a restart after a restore or a half-finished migration from running cli/setup.php install over that database."
+                ;;
+        esac
+    fi
+
+    render_ilias_ini
+    maybe_install "$needs_install"
+    render_client_ini
+    apply_php_settings
+    apply_fpm_settings
+    ensure_plugins
+    log "starting: $*"
+    exec "$@"
+}
+
+# Lets the configuration checks source this file and unit-test set_ini_key and
+# carry_over_setup_block without starting a container (see .tmp/cfgtest).
+if [ "${ILIAS_ENTRYPOINT_LIB_ONLY:-0}" = "1" ]; then
+    return 0 2>/dev/null || true
 else
-    echo "[entrypoint] Using default file-based session handler"
+    main "$@"
 fi
-
-# OPcache settings
-OPCACHE_ENABLED="$(env_val OPCACHE_ENABLED 1)"
-if [ "$OPCACHE_ENABLED" = "1" ]; then
-    cat > /usr/local/etc/php/conf.d/opcache.ini << PHPINI
-opcache.enable=1
-opcache.enable_cli=0
-opcache.memory_consumption=$(env_val OPCACHE_MEMORY_CONSUMPTION 256)
-opcache.max_accelerated_files=$(env_val OPCACHE_MAX_ACCELERATED_FILES 20000)
-opcache.validate_timestamps=0
-opcache.revalidate_freq=0
-opcache.fast_shutdown=1
-PHPINI
-    echo "[entrypoint] OPcache enabled"
-fi
-
-echo "[entrypoint] Configuration complete. Starting PHP-FPM..."
-exec "$@"

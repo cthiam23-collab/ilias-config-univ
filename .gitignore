@@ -56,3 +56,5 @@ backup/
 *.sublime-*
 .project
 .settings/
+# scratch builds and downloaded release tarballs
+.tmp/

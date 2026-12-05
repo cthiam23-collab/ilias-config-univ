@@ -1,5 +1,13 @@
 # SAML SSO Setup Guide — ILIAS + Supabase IdP
 
+> **Status: reference for the IdP side, not the supported ILIAS path.**
+> ILIAS 11 core has no `[saml]` block in `client.ini.php` and no
+> *Client Settings → SAML* panel: SAML and OIDC arrive as plugins, or as the
+> patch set in `ilias-oidc-ops/`. An earlier revision of this guide added
+> `saml_*` keys to `client.ini.php`; ILIAS ignores them, so an installation
+> configured that way looked set up and had no SSO at all. The sheet keeps the
+> interface off until a provider contract exists (§5, §19).
+
 This guide walks you through configuring Supabase as a SAML Identity Provider (IdP) for ILIAS eCampus.
 
 ---
@@ -34,25 +42,24 @@ This guide walks you through configuring Supabase as a SAML Identity Provider (I
 
 ---
 
-## Step 2: Configure ILIAS SAML Settings
+## Step 2: Where the ILIAS side actually lives
 
-Edit `.env` with your Supabase values:
+**There is no `.env` section for SAML, and adding one would change nothing.** No
+script in this repository reads `ILIAS_SAML_*`; only the template variables listed
+in `docker-entrypoint.sh` are rendered, and `client.ini.php` has no SAML section.
+An earlier revision of this guide told you to set them and rebuild — that produced
+a configured-looking host with no SSO, which is the failure this whole change set
+exists to remove.
 
-```bash
-# .env — SAML section
-ILIAS_SAML_ENABLED=1
-ILIAS_SAML_IDP_ENTITY_ID=https://supabase.com/guest/project/YOUR_PROJECT_ID
-ILIAS_SAML_IDP_SSO_LOGIN_URL=https://YOUR_PROJECT_ID.supabase.co/auth/v1/saml
-ILIAS_SAML_IDP_X509_CERT=MII... (paste the full cert from Supabase)
-ILIAS_SAML_SP_ENTITY_ID=https://ecampus.abs-univ.com/saml/metadata
-ILIAS_SAML_SP_ACS_URL=https://ecampus.abs-univ.com/saml/acs
-ILIAS_SAML_SP_SLS_URL=https://ecampus.abs-univ.com/saml/sls
-```
+SAML reaches ILIAS through a plugin installed under
+`public/Customizing/global/plugins/<Component>/<Module>/<Slot>/<Name>` (see
+`plugins/README.md`) or the OIDC patch set in `ilias-oidc-ops/`. Its keys — IdP
+entity, SSO URL, signing certificate, attribute names — are entered in that
+plugin's own settings panel, which stores them in the database.
 
-Then rebuild and restart:
-```bash
-docker compose up -d --build
-```
+So: do Step 1 and Step 3 (IdP side), install the plugin, then paste those same
+values into the plugin's panel in Step 6. No rebuild is involved, and nothing is
+added to `.env`.
 
 ---
 
@@ -72,20 +79,19 @@ In Supabase SAML settings, add the ILIAS Service Provider:
 
 ## Step 4: Map SAML Attributes to ILIAS User Fields
 
-Supabase sends these attributes by default. Adjust `.env` if your IdP uses different names:
+Supabase sends these attributes by default. They are configured in the plugin's
+settings panel (one field per ILIAS user field), not in `.env`:
 
-```bash
-ILIAS_SAML_ATTR_LOGIN=uid          # Supabase sends: uid
-ILIAS_SAML_ATTR_FIRSTNAME=givenName  # Supabase sends: givenName
-ILIAS_SAML_ATTR_LASTNAME=familyName  # Supabase sends: familyName
-ILIAS_SAML_ATTR_EMAIL=email          # Supabase sends: email
-```
+| Supabase attribute | ILIAS user field |
+|--------------------|------------------|
+| `uid` | Login |
+| `givenName` | First name |
+| `familyName` | Last name |
+| `email` | E-mail |
 
-If your Supabase project sends `firstName`/`lastName` instead:
-```bash
-ILIAS_SAML_ATTR_FIRSTNAME=firstName
-ILIAS_SAML_ATTR_LASTNAME=lastName
-```
+If your Supabase project sends `firstName`/`lastName` instead, use those names in
+the same panel. A mismatch here does not fail the login; it creates accounts with
+an empty first or last name, which is only noticed later.
 
 ---
 
@@ -103,7 +109,9 @@ Create groups in Supabase that match ILIAS role mappings:
 | `saml_researchers` | Researcher | `saml_group_bind_researcher = "SAML Researchers"` |
 | `saml_eassistants` | E-Assistant | `saml_group_bind_eassistant = "E-Assistant"` |
 
-> **⚠️ Important**: The group names in Supabase SAML assertions must match the `saml_group_*` values in `.env`/entrypoint, and the display names in `saml_group_bind_*` must match what you want shown in ILIAS.
+> **⚠️ Important**: The group names in Supabase SAML assertions must match the
+group bindings in the plugin's settings panel. The bindings do not exist in
+`.env` or in the entrypoint; nothing renders them.
 
 ---
 
@@ -111,10 +119,15 @@ Create groups in Supabase that match ILIAS role mappings:
 
 After deployment:
 
-1. Log in to ILIAS as `root` (password: `AbsUniRoot2025!`)
-2. Go to **Administration** → **Client Settings** → **SAML**
-3. Enable SAML authentication
-4. Test with a Supabase user account
+1. Log in to ILIAS as `root` and change its password at the first-login prompt.
+2. Install the SAML plugin (or apply the OIDC patch set from `ilias-oidc-ops/`)
+   and configure the IdP entity, its signing certificate and the attribute
+   mapping there — not in `client.ini.php`, which has no section for them.
+3. Enable the provider only after a test login from an account created for that
+   purpose. A broken IdP path locks everyone out; the local `root` account is
+   the way back in.
+4. Record the IdP metadata URL and the certificate expiry in the host notes: an
+   expired signing certificate looks exactly like a wrong password.
 
 ---
 
