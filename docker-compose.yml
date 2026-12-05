@@ -232,6 +232,16 @@ services:
     depends_on:
       ilias-app:
         condition: service_healthy
+    # The image ships a php-fpm HEALTHCHECK that this container can never pass,
+    # because it runs the cron loop instead of php-fpm. Override it with a
+    # liveness probe for the loop itself; otherwise the cron is permanently
+    # reported unhealthy even while it is doing its job.
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 && test -f /var/www/ilias/cli/cron.php"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       - ilias-network
 
