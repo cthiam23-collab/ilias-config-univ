@@ -747,5 +747,43 @@ if [ -f "$PHP_FPM_CONF" ]; then
     echo "[entrypoint] PHP-FPM settings applied: memory=$MEMORY_LIMIT, upload=$UPLOAD_MAX"
 fi
 
+# ------------------------------------------------------------------
+# 8. Apply Redis session handler + OPcache settings
+# ------------------------------------------------------------------
+echo "[entrypoint] Applying Redis session handler + OPcache..."
+SESSION_HANDLER="$(env_val SESSION_HANDLER files)"
+SESSION_REDIS_HOST="$(env_val REDIS_HOST ilias-redis)"
+SESSION_REDIS_PORT="$(env_val REDIS_PORT 6379)"
+SESSION_REDIS_PREFIX="$(env_val SESSION_REDIS_PREFIX ilias_sess:)"
+
+if [ "$SESSION_HANDLER" = "redis" ]; then
+    cat > /usr/local/etc/php/conf.d/redis-session.ini << PHPINI
+session.save_handler = redis
+session.save_path = "tcp://${SESSION_REDIS_HOST}:${SESSION_REDIS_PORT}"
+session.cookie_httponly = 1
+session.cookie_secure = 1
+session.use_strict_mode = 1
+session.gc_maxlifetime = 3600
+PHPINI
+    echo "[entrypoint] Redis session handler configured: ${SESSION_REDIS_HOST}:${SESSION_REDIS_PORT}"
+else
+    echo "[entrypoint] Using default file-based session handler"
+fi
+
+# OPcache settings
+OPCACHE_ENABLED="$(env_val OPCACHE_ENABLED 1)"
+if [ "$OPCACHE_ENABLED" = "1" ]; then
+    cat > /usr/local/etc/php/conf.d/opcache.ini << PHPINI
+opcache.enable=1
+opcache.enable_cli=0
+opcache.memory_consumption=$(env_val OPCACHE_MEMORY_CONSUMPTION 256)
+opcache.max_accelerated_files=$(env_val OPCACHE_MAX_ACCELERATED_FILES 20000)
+opcache.validate_timestamps=0
+opcache.revalidate_freq=0
+opcache.fast_shutdown=1
+PHPINI
+    echo "[entrypoint] OPcache enabled"
+fi
+
 echo "[entrypoint] Configuration complete. Starting PHP-FPM..."
 exec "$@"

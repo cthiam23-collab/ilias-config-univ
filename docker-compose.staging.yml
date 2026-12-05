@@ -1,0 +1,168 @@
+# ===========================================================================
+# Docker Compose - STAGING Environment
+# ILIAS eCampus - ABS University Business School
+# ===========================================================================
+
+services:
+  ilias-app:
+    extends:
+      file: docker-compose.yml
+      service: ilias-app
+    environment:
+      - ILIAS_DOMAIN=staging.ecampus.abs-univ.com
+      - ILIAS_PROTOCOL=https
+      - ILIAS_MAINTENANCE_MODE=0
+      - PHP_MAX_EXECUTION_TIME=300
+      - PHP_MEMORY_LIMIT=256M
+      - ILIAS_LOG_LEVEL=DEBUG
+      - ILIAS_ENABLE_LOG=1
+      - SESSION_HANDLER=redis
+      - SESSION_REDIS_HOST=ilias-redis
+      - OPCACHE_ENABLED=0
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+  mysql:
+    extends:
+      file: docker-compose.yml
+      service: mysql
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+  ilias-rpc:
+    extends:
+      file: docker-compose.yml
+      service: ilias-rpc
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+        reservations:
+          cpus: "0.125"
+          memory: 128M
+
+  ilias-nginx:
+    extends:
+      file: docker-compose.yml
+      service: ilias-nginx
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.ilias-nginx.rule=Host(`staging.ecampus.abs-univ.com`)"
+      - "traefik.http.routers.ilias-nginx.entrypoints=websecure"
+      - "traefik.http.services.ilias-nginx.loadbalancer.server.port=8080"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+        reservations:
+          cpus: "0.05"
+          memory: 32M
+
+  ilias-redis:
+    extends:
+      file: docker-compose.yml
+      service: ilias-redis
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+        reservations:
+          cpus: "0.05"
+          memory: 64M
+
+  mailhog:
+    extends:
+      file: docker-compose.yml
+      service: mailhog
+    deploy:
+      resources:
+        limits:
+          cpus: "0.125"
+          memory: 64M
+        reservations:
+          cpus: "0.025"
+          memory: 32M
+
+  ilias-cron:
+    extends:
+      file: docker-compose.yml
+      service: ilias-cron
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+        reservations:
+          cpus: "0.05"
+          memory: 32M
+
+# -----------------------------------------------------------------------
+# Volumes (staging-specific paths)
+# -----------------------------------------------------------------------
+volumes:
+  ilias-app-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/coolify/volumes/ilias-staging/app
+  ilias-data-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/coolify/volumes/ilias-staging/data
+  ilias-mysql-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/coolify/volumes/ilias-staging/mysql
+  ilias-mysql-logs:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias-staging/mysql-logs
+  ilias-nginx-cache:
+    driver: local
+  ilias-rpc-data:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias-staging/rpc
+  ilias-config:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias-staging/config
+  ilias-backups:
+    driver: local
+    driver_opts:
+      type: bind
+      device: /var/lib/coolify/volumes/ilias-staging/backups
+  ilias-redis-data:
+    driver: local
+
+# -----------------------------------------------------------------------
+# Networks
+# -----------------------------------------------------------------------
+networks:
+  ilias-network:
+    driver: bridge
+  coolify-traefik:
+    external: true

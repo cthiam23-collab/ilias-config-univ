@@ -44,6 +44,13 @@ services:
       - ILIAS_MAIL_FROM_ADDRESS=${ILIAS_MAIL_FROM_ADDRESS:-noreply@ecampus.abs-univ.com}
       - ILIAS_MAIL_FROM_NAME=${ILIAS_MAIL_FROM_NAME:-eCampus ABS University}
       - ILIAS_BOUNCE_ADDRESS=${ILIAS_BOUNCE_ADDRESS:-bounce@ecampus.abs-univ.com}
+      - REDIS_HOST=${REDIS_HOST:-ilias-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - SESSION_HANDLER=redis
+      - SESSION_REDIS_PREFIX=ilias_sess:
+      - OPCACHE_ENABLED=1
+      - OPCACHE_MEMORY_CONSUMPTION=256
+      - OPCACHE_MAX_ACCELERATED_FILES=20000
       - ILIAS_SETUP_PASS=${ILIAS_SETUP_PASS}
       - ILIAS_ADMIN_LOGIN=${ILIAS_ADMIN_LOGIN:-root}
       - ILIAS_ADMIN_PASSWORD=${ILIAS_ADMIN_PASSWORD}
@@ -198,6 +205,33 @@ services:
           memory: 64M
 
   # -----------------------------------------------------------------------
+  # Redis (Session Storage & PHP OpCache)
+  # -----------------------------------------------------------------------
+  ilias-redis:
+    image: redis:7-alpine
+    container_name: ilias-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --save 900 1
+      --save 300 10
+      --save 60 10000
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - ilias-redis-data:/data
+    networks:
+      - ilias-network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+
+  # -----------------------------------------------------------------------
   # MailHog (SMTP testing - swap for external SMTP in production)
   # -----------------------------------------------------------------------
   mailhog:
@@ -333,6 +367,8 @@ volumes:
     driver_opts:
       type: bind
       device: /var/lib/coolify/volumes/ilias/backups
+  ilias-redis-data:
+    driver: local
 
 # -----------------------------------------------------------------------
 # Networks
