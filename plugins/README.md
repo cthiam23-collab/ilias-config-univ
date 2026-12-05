@@ -41,7 +41,7 @@ no rebuild in between.
 3. **Append a row** to `plugins.tsv`:
 
    ```
-   Services	UIComponent	UserInterfaceHook	AIChat	https://github.com/surlabs/AIChatForILIAS.git	release_11	e-learning
+   Services	UIComponent	UserInterfaceHook	AIChat	https://github.com/surlabs/AIChatForILIAS.git	2519056a8dd6f6304ec135c16db858582905bb40	e-learning
    ```
 
    Pin a tag or commit in `ref`, not a branch. Name an owner: the person who
