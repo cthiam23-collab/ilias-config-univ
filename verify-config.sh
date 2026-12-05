@@ -13,6 +13,10 @@
 #
 # What it cannot prove: that ILIAS boots, that a page renders, that a plugin
 # activates. Those need a container (see README-COOLIFY.md, "Checks").
+#
+# One section runs code instead of reading it: set_ini_key is extracted from
+# docker-entrypoint.sh and applied to a CRLF client.ini.php fixture, because the
+# CRLF defect was invisible to every grep that looked for it.
 # ===========================================================================
 
 set -uo pipefail
@@ -21,7 +25,7 @@ QUIET=0
 case "${1:-}" in
     --quiet) QUIET=1 ;;
     "") ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^# ==========/p' "$0"; exit 0 ;;
     *) echo "usage: $0 [--quiet]" >&2; exit 2 ;;
 esac
 
@@ -127,6 +131,66 @@ grep -q '^\[system\]' client.ini.php \
     && bad "client.ini.php template hardcodes a [system] block; setup owns those ids" \
     || ok "client.ini.php leaves the [system] block to setup"
 
+# ---------------------------------------------------------------------------
+# 5. Entrypoint: patching a client.ini.php with CRLF line endings
+# ---------------------------------------------------------------------------
+# ILIAS writes client.ini.php with CRLF. A patcher that treats the trailing CR
+# as part of the section name never finds [db] and appends a fresh block, so the
+# file ends up with two [db] sections and PHP reads the second one - empty user,
+# no database, a container that starts and cannot connect. These checks run the
+# function the image ships, extracted from docker-entrypoint.sh, rather than a
+# re-typed copy of its logic.
+head_ "entrypoint: CRLF ini patch"
+ini_work="$(mktemp -d "${TMPDIR:-/tmp}/verify-ini.XXXXXX")"
+trap 'rm -rf "$ini_work"' EXIT
+sed -n '/^set_ini_key()/,/^}$/p' docker-entrypoint.sh > "${ini_work}/set_ini_key.sh"
+grep -qF 'sub(/\r$/, "", line)' docker-entrypoint.sh \
+    && ok "set_ini_key strips the CR before comparing section names" \
+    || bad "set_ini_key compares section names with the CR attached; a CRLF client.ini.php then gets a second [db]"
+
+if [ ! -s "${ini_work}/set_ini_key.sh" ]; then
+    bad "could not extract set_ini_key from docker-entrypoint.sh"
+else
+    crlf_client="${ini_work}/client.ini.php"
+    printf '[system]\r\nINST_ID = "4711"\r\n\r\n[db]\r\nhost = "old-host"\r\nuser = "old-user"\r\npass = "old-pass"\r\nname = "old-name"\r\n\r\n[client]\r\naccess = "0"\r\nlanguage = "en"\r\n' > "$crlf_client"
+    (
+        . "${ini_work}/set_ini_key.sh"
+        set_ini_key "$crlf_client" db host "new-host" &&
+        set_ini_key "$crlf_client" db user "new-user" &&
+        set_ini_key "$crlf_client" client access "1" &&
+        set_ini_key "$crlf_client" db pass "second-pass"
+    ) || bad "set_ini_key returned non-zero on a CRLF client.ini.php"
+
+    db_sections="$(grep -c '^\[db\]' "$crlf_client" || true)"
+    [ "$db_sections" = "1" ] \
+        && ok "set_ini_key patches a CRLF client.ini.php without adding a second [db]" \
+        || bad "a CRLF client.ini.php now has ${db_sections} [db] sections; PHP reads the last, empty one"
+    grep -q '^host = "new-host"' "$crlf_client" \
+        && ok "set_ini_key replaces an existing key's value in a CRLF file" \
+        || bad "set_ini_key did not replace [db] host in a CRLF file"
+    grep -q 'old-host' "$crlf_client" \
+        && bad "the old [db] host survived the patch" \
+        || ok "the old [db] host is gone"
+    grep -q '^pass = "second-pass"' "$crlf_client" \
+        && ok "patching the same CRLF file again still leaves one value per key" \
+        || bad "a second patch of the same CRLF file did not take"
+    grep -q '^INST_ID = "4711"' "$crlf_client" && grep -q '^access = "1"' "$crlf_client" \
+        && ok "sections and keys the entrypoint does not own are left alone" \
+        || bad "set_ini_key damaged [system] or failed to patch [client]"
+
+    # The other half of the same defect: a key whose section is the file's last
+    # one has no following section to hang it on.
+    crlf_tail="${ini_work}/client-tail.ini.php"
+    printf '[db]\r\nhost = "only-host"\r\n\r\n[client]\r\naccess = "0"\r\n' > "$crlf_tail"
+    (
+        . "${ini_work}/set_ini_key.sh"
+        set_ini_key "$crlf_tail" client session "3600"
+    ) || bad "set_ini_key returned non-zero for a key in the last section"
+    grep -q '^session = "3600"' "$crlf_tail" \
+        && ok "set_ini_key adds a key to the last section of a CRLF file" \
+        || bad "set_ini_key dropped a key whose section is the file's last one"
+fi
+
 # Placeholders must be provided by the environment, defaulted in the entrypoint,
 # or set in the compose service. One pass over the three sources, then comm per
 # template: three processes instead of three greps per variable.
@@ -148,7 +212,7 @@ for tpl in ilias.ini.php client.ini.php minimal-config.json; do
 done
 
 # ---------------------------------------------------------------------------
-# 5. Compose
+# 6. Compose
 # ---------------------------------------------------------------------------
 head_ "compose"
 if have docker && docker compose version >/dev/null 2>&1; then
@@ -203,7 +267,7 @@ grep -q 'root  */var/www/ilias/public' nginx-ilias.conf \
     || bad "nginx docroot is not /var/www/ilias/public"
 
 # ---------------------------------------------------------------------------
-# 6. Cron and database writes
+# 7. Cron and database writes
 # ---------------------------------------------------------------------------
 head_ "cli usage"
 for f in docker-compose.yml ilias-crontab ilias-cron.service; do
@@ -225,7 +289,7 @@ grep -qE 'E_USER|settings.*froname' ilias-setup-roles.sql 2>/dev/null \
     || ok "no setup SQL writes a settings column"
 
 # ---------------------------------------------------------------------------
-# 7. PHP configuration
+# 8. PHP configuration
 # ---------------------------------------------------------------------------
 head_ "php"
 for directive in session.hash_function session.trans_sid_modes session.save_handler; do
@@ -253,7 +317,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 8. Plugin manifest
+# 9. Plugin manifest
 # ---------------------------------------------------------------------------
 head_ "plugins"
 manifest="plugins/plugins.tsv"
@@ -294,7 +358,7 @@ if [ -f "$manifest" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 9. Secrets
+# 10. Secrets
 # ---------------------------------------------------------------------------
 head_ "secrets"
 # The question is what reached the repository, so this scans files git tracks.
@@ -324,7 +388,7 @@ grep -q '^\[TEMPLATE\]' .env.example 2>/dev/null \
     || ok ".env.example is a valid dotenv file"
 
 # ---------------------------------------------------------------------------
-# 10. Image
+# 11. Image
 # ---------------------------------------------------------------------------
 head_ "image"
 count_health="$(grep -c '^HEALTHCHECK' Dockerfile || true)"
@@ -339,6 +403,22 @@ grep -q 'public/Customizing/global/plugins' Dockerfile \
 grep -q 'addgroup -g 1000 www-data' Dockerfile \
     && bad "Dockerfile recreates www-data, which the PHP base image already provides" \
     || ok "Dockerfile reuses the base image's www-data user"
+
+# ---------------------------------------------------------------------------
+# 12. Health check
+# ---------------------------------------------------------------------------
+# The probe has to speak MySQL 8's default authentication. Alpine's mysql client
+# is MariaDB's and cannot (caching_sha2_password), so it reported a healthy
+# database as down and marked every container unhealthy.
+head_ "healthcheck"
+grep -q 'new PDO' healthcheck.sh \
+    && ok "healthcheck.sh probes the database through PHP's PDO" \
+    || bad "healthcheck.sh has no PDO probe; the health check must use the driver that serves the pages"
+if grep -vE '^[[:space:]]*#' healthcheck.sh | grep -qE '(^|[[:space:];&|(])(mysql|mysqladmin)[[:space:]]'; then
+    bad "healthcheck.sh invokes the mysql client, which cannot authenticate against MySQL 8's caching_sha2_password"
+else
+    ok "healthcheck.sh does not shell out to the mysql client"
+fi
 
 # ---------------------------------------------------------------------------
 # Summary
