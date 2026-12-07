@@ -177,8 +177,9 @@ ILIAS 11's expectations, not that a page renders.
 `.github/workflows/ci.yml` runs on every push and pull request to `main`, in two
 jobs. **Verify configuration** runs `./verify-config.sh`, relaxed `yamllint` on
 both compose files, `docker compose config -q` for the production file and the
-staging overlay (with placeholder passwords), and `sh -n` on the six shell
-scripts. **Build image** builds the `Dockerfile` with
+staging overlay (with placeholder passwords), and a syntax parse of every shell
+script with the interpreter its shebang names (`sh` for dash scripts, `bash`
+for the two that use it). **Build image** builds the `Dockerfile` with
 `docker/build-push-action` and `push: false`, `load: false` — the job exists to
 prove the pinned ILIAS release asset still resolves, and its result stays in the
 actions cache.

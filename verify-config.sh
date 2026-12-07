@@ -56,11 +56,24 @@ done
 # ---------------------------------------------------------------------------
 # 2. Shell syntax
 # ---------------------------------------------------------------------------
+# Parse each script with the shell its shebang names. `sh -n` on a bash script
+# is not a syntax check but a false failure: on Debian/Ubuntu sh is dash, which
+# rejects the process substitution this file uses, while the bash-like sh in
+# Git Bash accepts it - so the check passed locally and exited 126-then-1 in CI.
 head_ "shell syntax"
-for s in docker-entrypoint.sh healthcheck.sh backup.sh sync-plugins.sh verify-config.sh; do
+interp_for() {
+    case "$(head -1 "$1" 2>/dev/null)" in
+        *bash*) printf 'bash' ;;
+        *) printf 'sh' ;;
+    esac
+}
+for s in docker-entrypoint.sh healthcheck.sh backup.sh sync-plugins.sh \
+         verify-config.sh 01-create-directories.sh start-docker.sh; do
     [ -f "$s" ] || continue
-    if sh -n "$s" 2>/dev/null; then ok "$s parses (sh -n)"; else
-        bad "$s has a shell syntax error:"; sh -n "$s" 2>&1 | sed 's/^/       /'
+    interp="$(interp_for "$s")"
+    if ! have "$interp"; then skip "$s ($interp not available)"; continue; fi
+    if "$interp" -n "$s" 2>/dev/null; then ok "$s parses ($interp -n)"; else
+        bad "$s has a shell syntax error ($interp -n):"; "$interp" -n "$s" 2>&1 | sed 's/^/       /'
     fi
 done
 [ "$(head -1 docker-entrypoint.sh)" = "#!/bin/sh" ] \

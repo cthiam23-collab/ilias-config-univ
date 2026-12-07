@@ -42,12 +42,18 @@ jobs:
           ILIAS_DB_PASSWORD=ci-placeholder MYSQL_ROOT_PASSWORD=ci-placeholder \
             docker compose -f docker-compose.yml -f docker-compose.staging.yml config -q
 
+      # Parse each script with the shell its shebang names: `sh` here is dash,
+      # which rejects the bash syntax verify-config.sh legitimately uses.
       - name: Shell syntax
         run: |
           for f in docker-entrypoint.sh healthcheck.sh backup.sh sync-plugins.sh \
-                   verify-config.sh 01-create-directories.sh; do
-            echo "sh -n $f"
-            sh -n "$f"
+                   verify-config.sh 01-create-directories.sh start-docker.sh; do
+            case "$(head -1 "$f")" in
+              *bash*) interp=bash ;;
+              *) interp=sh ;;
+            esac
+            echo "$interp -n $f"
+            "$interp" -n "$f"
           done
 
   build:
