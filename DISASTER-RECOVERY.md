@@ -1,234 +1,433 @@
 # 🆘 eCampus Disaster Recovery Runbook
 # ABS University Business School — ILIAS 11 at ecampus.abs-univ.com
 
-## Purpose
+## Which stack this restores
 
-This runbook tells an operator exactly how to restore the eCampus ILIAS
-instance after a failure, using the automated backups produced by the
-`ilias-backup` container. It is written to be followed by someone who has
-**never seen this stack before**. No step is optional; skipping steps leaves
-the restored instance in an inconsistent state.
+Two different stacks exist, and this runbook used to describe only one of them
+while calling it "production". Read this table before running anything:
+
+| | prepared configuration set (this repository) | live production |
+| --- | --- | --- |
+| containers | `ilias-app`, `ilias-nginx`, `mysql`, `ilias-cron`, `ilias-backup`, `mailhog` | `ilias-…`, `cron-…`, `chat-…`, `db-…` — Coolify appends the deployment stamp |
+| volumes | `ilias-data`, `ilias-public`, `ilias-public-data`, `ilias-customizing`, `ilias-mysql`, `ilias-backups` | `uukecqyq579nmhuet94gop2u_iliasdata`, `_publicdata`, `_customizing`, `_db-data` |
+| database | `mysql:8.0`, database `ilias_abs` | `mariadb:10.11`, database `ilias` |
+| web server | `nginx:1.27-alpine` + PHP-FPM | Apache + mod_php inside `xfim-ilias:2.0.0` |
+| document root | `/var/www/ilias/public` | `/var/www/html/public` |
+| backups | `ilias-backup` container → `ilias-backups:/backups/ilias-*.…` | `ecampus-backup.timer` → `/var/backups/ecampus/<UTC stamp>/` |
+
+**Sections 1–6 restore the prepared set only.** None of those service names,
+volume names or paths exist on the live host, and following them there would
+restore into a stack nobody runs.
+
+**Section 7 is the production restore** — the stack that serves
+`www.ecampus.abs-univ.com`. The authoritative operator copy of that procedure is
+`deploy/ecampus/README.md` in `cthiam23-collab/ecampus.abs-univ.com`, together
+with `backup-vps.sh`, `verify-live.sh` and `candidate-check.sh` in the same
+directory. Use this section to know the names and the order; use those files for
+the scripts.
 
 > RTO (Recovery Time Objective): 4 hours
-> RPO (Recovery Point Objective): 24 hours (one daily backup)
+> RPO (Recovery Point Objective): 24 hours (one daily backup at 03:30 UTC)
 
 ---
 
+# Part A — the prepared configuration set
+
 ## 1. Prerequisites — gather before starting
 
-You need all three of these. A database dump alone is not enough; ILIAS 11
-will not boot without `client.ini.php` from `public/data` and uploaded files
-from the external data dir.
+You need all three of these. A database dump alone is not enough; ILIAS 11 will
+not boot without `client.ini.php` from `public/data` and uploaded files from the
+external data dir.
 
 | # | Item | Where to find it |
 |---|------|------------------|
-| 1 | Latest database dump | `ilias-backups:/backups/ilias-db-*.sql.gz` |
-| 2 | Latest data archive | `ilias-backups:/backups/ilias-data-*.tar.gz` |
-| 3 | Latest public-data archive | `ilias-backups:/backups/ilias-public-data-*.tar.gz` |
-| 4 | `.env` file (secrets) | GitHub Secrets or the operations repository (`ECAMPUS-ADMIN-CONFIG.md`) |
-| 5 | Coolify access / deploy credentials | Hostinger dashboard or Coolify UI |
+| 1 | Latest database dump | volume `ilias-backups`, file `ilias-db-*.sql.gz` |
+| 2 | Latest data archive | volume `ilias-backups`, file `ilias-data-*.tar.gz` |
+| 3 | Latest public-data archive | volume `ilias-backups`, file `ilias-public-data-*.tar.gz` |
+| 4 | `.env` (secrets) | the host's own secret store or the operations repository (`ECAMPUS-ADMIN-CONFIG.md`) — never a git checkout |
+| 5 | Coolify access, if this set is deployed through Coolify | Coolify UI |
 
 If any of #1–#3 is missing or unreadable, stop — restore from the next newest
 complete triplet. Never mix archives from different timestamps.
 
----
-
 ## 2. Verify backups before restore
 
-Do not restore blindly. Validate each file first:
+The backups live in a named volume, so read them through the container that
+writes them rather than through a host path (a Coolify host has no
+`/var/lib/coolify/volumes/...`):
 
 ```bash
-# On the host running Coolify
-cd /var/lib/coolify/volumes/ilias/backups
+# from the directory that holds docker-compose.yml (compose project "ilias-ecampus")
+docker compose exec ilias-backup ls -lt /backups | head -20
 
-# List available backups (newest first)
-ls -lt ilias-db-*.sql.gz ilias-data-*.tar.gz ilias-public-data-*.tar.gz | head -20
+# gzip integrity for the three files you intend to use
+docker compose exec ilias-backup sh -c 'gzip -t /backups/ilias-db-YYYYMMDDTHHMMSSZ.sql.gz'
+docker compose exec ilias-backup sh -c 'gzip -t /backups/ilias-data-YYYYMMDDTHHMMSSZ.tar.gz'
+docker compose exec ilias-backup sh -c 'gzip -t /backups/ilias-public-data-YYYYMMDDTHHMMSSZ.tar.gz'
 
-# Verify gzip integrity for each archive you intend to use
-gzip -t ilias-db-YYYYMMDDTHHMMSSZ.sql.gz
-gzip -t ilias-data-YYYYMMDDTHHMMSSZ.tar.gz
-gzip -t ilias-public-data-YYYYMMDDTHHMMSSZ.tar.gz
-
-# Peek at the database dump header (should start with MySQL comments)
-zcat ilias-db-*.sql.gz | head -5
-
-# List contents of data archives (should contain ilias/ and public/data/)
-tar -tzf ilias-data-*.tar.gz | head -10
-tar -tzf ilias-public-data-*.tar.gz | head -10
+# the dump starts with SQL comments, the archives list their top directory
+docker compose exec -T ilias-backup sh -c 'zcat /backups/ilias-db-*.sql.gz | head -5'
+docker compose exec -T ilias-backup sh -c 'tar -tzf /backups/ilias-data-*.tar.gz | head -3'
+docker compose exec -T ilias-backup sh -c 'tar -tzf /backups/ilias-public-data-*.tar.gz | head -3'
 ```
+
+`backup.sh` writes `ilias-data-*.tar.gz` with a top-level `ilias-data/` member
+and `ilias-public-data-*.tar.gz` with a top-level `data/` member; the restore
+below relies on that.
 
 If any `gzip -t` fails, that archive is truncated — use the next oldest set.
 
----
+## 3. Restore the prepared set — not production
 
-## 3. Full restore procedure (production)
+This restores the stack `docker-compose.yml` in this repository defines. It is
+**not** the live instance (see Section 7). It assumes the `ilias-ecampus` compose
+project is present on the host and its volumes exist.
 
-This restores to the **production** environment. It assumes Coolify is
-reachable and the Traefik network `coolify-traefik` exists.
-
-### Step 3.1 — Stop the running stack (prevents data divergence)
+### Step 3.1 — Stop the application tier
 
 ```bash
-# From the ilias-setup directory on the deploy host
-cd /path/to/ilias-setup
-
-# Stop all ILIAS services (keep volumes intact)
-docker compose stop
-
-# Verify containers are stopped
+docker compose stop ilias-app ilias-nginx ilias-cron
 docker compose ps
 ```
+
+Leave `mysql` running: 3.2 restores into it. Leave `ilias-backup` running as
+well, or read the archives from the `ilias-backups` volume with a throwaway
+container.
 
 ### Step 3.2 — Restore the MySQL database
 
 ```bash
-# Extract the database dump
-cd /var/lib/coolify/volumes/ilias/backups
-gunzip -k ilias-db-YYYYMMDDTHHMMSSZ.sql.gz   # -k keeps the .gz
+docker compose exec -T ilias-backup sh -c \
+  'zcat /backups/ilias-db-YYYYMMDDTHHMMSSZ.sql.gz' \
+  | docker compose exec -T mysql sh -c \
+      'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "${ILIAS_DB_NAME:-ilias_abs}"'
 
-# Restore into the running mysql container
-docker compose exec -T mysql sh -c 'mysql -u root -p"$$MYSQL_ROOT_PASSWORD" ilias_abs' < ilias-db-YYYYMMDDTHHMMSSZ.sql
-
-# Verify row counts (sanity check)
-docker compose exec -T mysql sh -c 'mysql -u root -p"$$MYSQL_ROOT_PASSWORD" -e "SHOW TABLES;" ilias_abs | wc -l'
+# sanity check: the ILIAS tables exist
+docker compose exec -T mysql sh -c \
+  'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT COUNT(*) FROM usr_data;" "${ILIAS_DB_NAME:-ilias_abs}"'
 ```
 
-> If `MYSQL_ROOT_PASSWORD` is not set in `.env`, generate a new one, update
-> `.env`, and restart MySQL with the new password before restoring.
+`backup.sh` dumps one database (not `--all-databases`), so the database name is
+passed explicitly. `mysqldump` emits `DROP TABLE IF EXISTS`, so the restore is
+repeatable.
 
 ### Step 3.3 — Restore the external data directory
 
-```bash
-# Extract to a temp location, then move into place
-mkdir -p /tmp/ilias-restore
-tar -xzf ilias-data-YYYYMMDDTHHMMSSZ.tar.gz -C /tmp/ilias-restore
-
-# The archive contains the directory name (e.g. ilias-data/)
-# Stop containers before overwriting live data
-docker compose stop ilias-app ilias-nginx
-
-# Replace the live data dir
-rm -rf /var/lib/coolify/volumes/ilias/data/*
-cp -a /tmp/ilias-restore/ilias-data/. /var/lib/coolify/volumes/ilias/data/
-
-# Fix ownership (ILIAS runs as www-data inside the container)
-chown -R 33:33 /var/lib/coolify/volumes/ilias/data   # 33 = www-data
-chmod -R u+rwX /var/lib/coolify/volumes/ilias/data
-```
-
-### Step 3.4 — Restore public/data (contains client.ini.php)
+The archive holds `ilias-data/`; the volume mounts at `/var/www/ilias-data`, so
+strip the leading component. This replaces the volume's contents — that is the
+point of a restore.
 
 ```bash
-tar -xzf ilias-public-data-YYYYMMDDTHHMMSSZ.tar.gz -C /tmp/ilias-restore
-
-# Stop containers
-docker compose stop ilias-app ilias-nginx
-
-# Replace public/data
-rm -rf /var/lib/coolify/volumes/ilias/app/public/data/*
-cp -a /tmp/ilias-restore/public/data/. /var/lib/coolify/volumes/ilias/app/public/data/
-
-chown -R 33:33 /var/lib/coolify/volumes/ilias/app/public/data
-chmod -R u+rwX /var/lib/coolify/volumes/ilias/app/public/data
+docker compose exec -T ilias-backup sh -c \
+  'zcat /backups/ilias-data-YYYYMMDDTHHMMSSZ.tar.gz' \
+  | docker run --rm -i -v ilias-ecampus_ilias-data:/target alpine:3.20 sh -c \
+      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --strip-components=1 --numeric-owner'
 ```
 
-### Step 3.5 — Restore configuration files from git
+### Step 3.4 — Restore public/data (contains `client.ini.php`)
 
-The `.ini` templates, `docker-compose.yml`, `docker-entrypoint.sh`, and
-nginx configs live in git. Check out the tagged commit that matches the
-backup timestamp:
+The archive holds `data/`, the volume mounts at `/var/www/ilias/public/data`:
 
 ```bash
-cd /path/to/ilias-setup
-git log --oneline --since="2026-01-01" --until="2026-01-02"   # find commit near backup time
-git checkout <commit-sha>
+docker compose exec -T ilias-backup sh -c \
+  'zcat /backups/ilias-public-data-YYYYMMDDTHHMMSSZ.tar.gz' \
+  | docker run --rm -i -v ilias-ecampus_ilias-public-data:/target alpine:3.20 sh -c \
+      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --strip-components=1 --numeric-owner'
 ```
 
-Then regenerate runtime configs:
+`--numeric-owner` keeps the ownership the live tree had (`www-data`, uid 33, in
+this image), so no `chown -R 33:33` guess is needed. If a host reports the wrong
+owner anyway, compare with `stat -c '%u:%g'` on a known file rather than
+changing the whole tree blindly.
+
+### Step 3.5 — Configuration and secrets
+
+Configuration comes from git, secrets from the host's store — never from a
+backup:
 
 ```bash
-cp .env.example .env
-# Fill in ILIAS_DB_PASSWORD, MYSQL_ROOT_PASSWORD, ILIAS_ADMIN_PASSWORD, etc.
-chmod 600 .env
-
-docker compose up -d
+git -C /path/to/ilias-setup checkout <commit-that-was-deployed>
+cp /path/to/secrets/.env .env && chmod 600 .env    # ILIAS_DB_PASSWORD, MYSQL_ROOT_PASSWORD
 ```
 
-The entrypoint regenerates `ilias.ini.php` and `client.ini.php` from templates
-+ `.env` on first start.
+`docker-entrypoint.sh` renders `ilias.ini.php` and patches `client.ini.php`
+(`[db]`, `[client] access`, `[language] default`, `[session]`) on start. It does
+not write administration settings: those are database rows, restored by 3.2.
 
-### Step 3.6 — Start the stack and verify
+### Step 3.6 — Start and verify
 
 ```bash
 docker compose up -d
-
-# Wait for healthchecks to pass (up to 2 minutes)
-docker compose ps
+docker compose ps                       # expect healthy/running
+docker compose exec ilias-app /healthcheck.sh
 ```
 
-Expected output: all services show `healthy` or `running`.
+### Step 3.7 — Smoke tests
 
-### Step 3.7 — Post-restore smoke tests
+| Test | Command | Expected |
+|------|---------|----------|
+| App health | `docker compose exec ilias-app /healthcheck.sh` | `OK: php-fpm, docroot, database and disk` |
+| Login page | `curl -sSI -H 'Host: www.ecampus.abs-univ.com' http://127.0.0.1:8080/login.php` | `200` or `302`, never `502` |
+| DB connectivity | `docker compose exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT 1;" "${ILIAS_DB_NAME:-ilias_abs}"'` | `1` |
+| Restored files | `docker compose exec ilias-app ls /var/www/ilias-data` | non-empty tree |
 
-| Test | Command | Expected result |
-|------|---------|-----------------|
-| App health | `curl -f https://ecampus.abs-univ.com/heartbeat.php` | HTTP 200 |
-| Login page | `curl -I https://ecampus.abs-univ.com/login.php` | HTTP 200, `Set-Cookie` present |
-| DB connectivity | `docker compose exec mysql mysql -e "SELECT 1;" ilias_abs` | `1` |
-| File accessibility | `ls /var/lib/coolify/volumes/ilias/data/` | Non-empty directory tree |
+If the login page returns 500 or the healthcheck fails, see Section 5.
 
-If the login page returns HTTP 500 or the healthcheck fails, see §5.
+## 4. Failover to staging — prepared set only
 
----
+`docker-compose.staging.yml` belongs to this prepared set; it is not a
+production failover mechanism for the live stack (production failover is a Coolify
+redeploy plus DNS, Section 7). Within this set:
 
-## 4. Failover to staging
+1. Deploy `docker-compose.staging.yml` to `staging.ecampus.abs-univ.com`.
+2. Point DNS at the staging host (Coolify / Hostinger DNS).
+3. Restore the latest triplet there with Section 3, using a staging `.env`
+   (`--env-file`) — never the production database credentials.
+4. Reverse the DNS change once production is back.
 
-If production is unreachable and restore will take longer than RTO allows:
-
-1. Deploy `docker-compose.staging.yml` to the staging domain
-   (`staging.ecampus.abs-univ.com`)
-2. Point DNS `ecampus.abs-univ.com` at the staging IP (Coolify / Hostinger DNS)
-3. Restore the latest backup triplet onto staging (same procedure as §3)
-4. Update Traefik router rule in `docker-compose.staging.yml` to serve the
-   production domain temporarily
-5. When production is restored, reverse the DNS change
-
----
-
-## 5. Troubleshooting common restore failures
+## 5. Troubleshooting the prepared-set restore
 
 | Symptom | Likely cause | Fix |
 |---------|-------------|-----|
-| `mysqldump: access denied` | Wrong `MYSQL_PASSWORD` in `.env` | Update `.env`, restart mysql, re-run §3.2 |
-| `client.ini.php not found` | `public/data` not restored | Re-run §3.4 |
-| Healthcheck `unhealthy` | PHP-FPM socket missing | Wait 30s; if still failing, check `docker compose logs ilias-app` |
-| Login redirects loop | Cookie domain mismatch in `client.ini.php` | Verify `http_path` matches restored domain |
-| File uploads 403 | Wrong ownership on `ilias-data` | Re-run `chown -R 33:33` (§3.3) |
+| `Access denied` from `mysql` | wrong `MYSQL_ROOT_PASSWORD` / `ILIAS_DB_PASSWORD` | fix `.env`, `docker compose up -d mysql`, re-run 3.2 |
+| `client.ini.php not found` | `public/data` not restored | re-run 3.4 |
+| healthcheck unhealthy | PHP-FPM not up yet | wait 30 s, then `docker compose logs ilias-app` |
+| login redirects to `error.php` | `HTTP_HOST` not in `http_path`/`allowed_hosts` | use the real host header (3.7) or fix `ILIAS_DOMAIN` |
+| uploads 403 | ownership lost in the restore | check `stat -c '%u:%g'` inside the app container; the archive already carries ownership |
 
----
-
-## 6. Runbook testing schedule
+## 6. Restore drills
 
 | Test | Frequency | Who |
 |------|-----------|-----|
-| Backup integrity check (`gzip -t` + archive listing) | Weekly | Operations |
-| Full restore to staging (end-to-end) | Monthly | Operations |
-| Production failover drill | Quarterly | Operations + Engineering |
-| Runbook review (update after any config change) | On every deploy | Engineering |
+| `gzip -t` + archive listing of the newest triplet | Weekly | Operations |
+| Full restore of the prepared set into a scratch project | Monthly | Operations |
+| Production restore drill against an isolated copy (`candidate-check.sh` builds one) | Quarterly | Operations + Engineering |
+| Runbook review after any compose or volume change | On every deploy | Engineering |
 
-Log every test in the operations repository. A runbook that has not been
+Log every drill in the operations repository. A runbook that has not been
 executed is fiction.
 
 ---
 
-## 7. Related documents
+# Part B — the live production stack
 
-- `README-SETUP.md` — initial installation guide
-- `README-COOLIFY.md` — Coolify deployment details
-- `backup.sh` — the backup script that produces the files restored here
-- `verify-config.sh` — pre-deploy config validation
-- `ECAMPUS-ADMIN-CONFIG.md` — operations sheet (secrets, contacts, escalation)
+## 7. Restoring live production
+
+Production is application `uukecqyq579nmhuet94gop2u` on the Coolify host
+`179.67.196.149`: composition `deploy/docker-compose.yaml` from
+`cthiam23-collab/ecampus.abs-univ.com`, image `xfim-ilias:2.0.0` (Apache +
+PHP 8.4), database `mariadb:10.11`, four containers (`ilias`, `cron`, `chat`,
+`db`).
+
+### 7.1 What the backup contains
+
+`ecampus-backup.timer` runs `/usr/local/sbin/ecampus-backup.sh
+uukecqyq579nmhuet94gop2u` daily at 03:30 UTC into
+`/var/backups/ecampus/<UTC stamp>/`:
+
+| File | Contents |
+| --- | --- |
+| `mariadb-all.sql.gz` | `mariadb-dump --all-databases --single-transaction --routines --events`; the database that matters is `ilias`, and the file also carries the `mysql`/`sys` system databases |
+| `iliasdata.tar.gz` | the `iliasdata` volume, `/var/iliasdata/ilias` (uploads, certificates, exports, chat `server.cfg`/`client.cfg`) |
+| `public-data.tar.gz` | the `publicdata` volume, `/var/www/html/public/data` (`client.ini.php`, `global.php`, logs) |
+| `customizing.tar.gz` | the `customizing` volume, present only while that volume is mounted; the manifest then says `customizing=volume` |
+| `manifest.txt` | `created_utc`, `compose_project`, the two container names, `compose_config`, `customizing=volume\|image-owned` |
+| `SHA256SUMS` | sums of every file above |
+
+Newest verified example: `20261207T092158Z` (60 MB, 25 `plugin.php` in
+`customizing.tar.gz`). Retention is `BACKUP_RETENTION_DAYS` — 14 by default in
+`backup-vps.sh`, and the installed `ecampus-backup.service` sets `7`. The timer is
+`OnCalendar=*-*-* 03:30:00 UTC` with `Persistent=true`, so a missed run happens
+at the next boot rather than being skipped.
+
+> **Provenance check (2026-12-07), newest set `20261207T092158Z`:** `sha256sum -c
+> SHA256SUMS` passes; the dump carries 1,202 `CREATE TABLE` statements, of which
+> 1,172 are the `ilias` schema and the rest `mysql`/`sys`; the `awk` slice in 7.5
+> selects exactly those 1,172, contains no `mysql.user` rows and no `GRANT`
+> lines; the archives list `./default/…` (`iliasdata`) and `./config/…`
+> (`public-data`). Importing the slice into a **second** MariaDB 10.11 started
+> beside the live stack was killed by the host before it finished — 32 GB RAM with
+> swap already exhausted (8190/8191 MB) — so the import is **not** end-to-end
+> proven. Prove it in a drill on a host with headroom (`candidate-check.sh` builds
+> one); do not start a second database on the production host to find out.
+
+Not in the backup, and needed as well: the image `xfim-ilias:2.0.0` on the host,
+the compose file (Coolify holds it; the repository is the source), the
+`/opt/ecampus-live` overlay (rollback copy of the scripts in
+`deploy/ecampus/`), and the Coolify `.env` (recreated from the panel on deploy).
+
+### 7.2 Resolve the live names
+
+Container names carry the deployment stamp, and volumes carry the project
+prefix, so look them up instead of copying an old name:
+
+```bash
+APP=/data/coolify/applications/uukecqyq579nmhuet94gop2u
+VOL=uukecqyq579nmhuet94gop2u
+
+docker compose --project-directory "$APP" ps
+docker volume ls --format '{{.Name}}' | grep "^${VOL}_"   # iliasdata publicdata customizing db-data
+docker image ls xfim-ilias                                  # 2.0.0 must be present
+systemctl status ecampus-backup.timer                       # backups are still being taken
+```
+
+### 7.3 Verify the backup before touching anything
+
+```bash
+B=/var/backups/ecampus/20261207T092158Z          # pick the newest complete set
+cd "$B" && sha256sum -c SHA256SUMS
+gzip -t mariadb-all.sql.gz
+tar -tzf iliasdata.tar.gz | head -3                # ./, ./default/, ...
+tar -tzf public-data.tar.gz | head -3              # ./, ./config/, ...
+cat manifest.txt                                   # customizing=volume or image-owned
+```
+
+If `sha256sum -c` fails, that set is incomplete — use the next newest one, never
+a mixture.
+
+### 7.4 Stop the application tier
+
+Restoring over a serving stack guarantees divergence. `db` stays up for 7.5;
+take `chat` down first or it will write into `iliasdata` while it is replaced.
+
+```bash
+docker compose --project-directory "$APP" stop chat cron ilias
+docker compose --project-directory "$APP" ps
+```
+
+### 7.5 Restore the database
+
+`mariadb-all.sql.gz` is `--all-databases` with `DROP TABLE IF EXISTS` per table
+and `CREATE DATABASE IF NOT EXISTS`, so it is re-runnable over a live schema.
+It also contains the `mysql` system database, which is a trap after a password
+rotation: restoring `mysql.user` reverts the root password to the one at backup
+time, the `MARIADB_ROOT_PASSWORD` in the container environment no longer matches,
+and `db` refuses every login.
+
+So restore the `ilias` database only — slice it out of the all-databases file:
+
+```bash
+gunzip -c "$B/mariadb-all.sql.gz" \
+  | awk 'BEGIN{on=0} /^USE `ilias`;/{on=1} on && /^USE `(mysql|sys|performance_schema)`;/{exit} on' \
+  | docker compose --project-directory "$APP" exec -T db sh -c \
+      'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+
+# sanity: the live schema is back
+docker compose --project-directory "$APP" exec -T db sh -c \
+  'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SELECT COUNT(*) FROM ilias.usr_data;"'
+```
+
+Restoring the whole file instead (drop the `awk` stage) also rewrites `mysql` and
+`sys`; do that only when the root password has not changed since the backup, or
+when the old `.env` is being restored with it.
+
+The dump is `utf8mb3`, ILIAS's schema charset; there is no conversion step, so
+let `mariadb` read it as it is.
+
+The slice starts at `USE \`ilias\`;` — it does not create the database. On the
+live host `ilias` already exists; on a blank target (a drill host) create it
+first, or the import stops at line 1 with `Unknown database 'ilias'`:
+
+```bash
+docker compose --project-directory "$APP" exec -T db sh -c \
+  'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "CREATE DATABASE IF NOT EXISTS ilias CHARACTER SET utf8 COLLATE utf8_general_ci"'
+```
+
+### 7.6 Restore the file volumes
+
+Use a throwaway container that mounts the named volume, so nothing depends on a
+host path. `-p` and `--numeric-owner` keep the ownership the archive recorded
+(`www-data` in the image), and `find -delete` makes this a replacement rather
+than a merge.
+
+```bash
+# uploaded files, certificates, chat config
+gunzip -c "$B/iliasdata.tar.gz" \
+  | docker run --rm -i -v "${VOL}_iliasdata:/target" alpine:3.20 sh -c \
+      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner'
+
+# client.ini.php, global.php, logs
+gunzip -c "$B/public-data.tar.gz" \
+  | docker run --rm -i -v "${VOL}_publicdata:/target" alpine:3.20 sh -c \
+      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner'
+```
+
+`customizing` only when the manifest says `customizing=volume` and the volume is
+still mounted; when it says `image-owned`, the tree comes from the image and
+there is no volume to write:
+
+```bash
+grep -q '^customizing=volume$' "$B/manifest.txt" && gunzip -c "$B/customizing.tar.gz" \
+  | docker run --rm -i -v "${VOL}_customizing:/target" alpine:3.20 sh -c \
+      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner'
+```
+
+Ownership is now the archive's. If a host reports the wrong owner, compare
+`stat -c '%u:%g'` on a file inside the container with a known-good one; do not
+chown a whole tree by guess.
+
+### 7.7 Start and verify
+
+Bring the stack back from the same compose the deployment uses. A Coolify
+deployment does this too (it re-renders the compose from the repository, stops
+and re-creates the four containers, and does **not** touch named volumes), so
+either path is valid:
+
+```bash
+# direct, without waiting for a deploy
+docker compose --project-directory "$APP" up -d --no-build
+
+# or: Coolify -> ecampus-ilias -> Deploy (re-reads the repository compose)
+```
+
+Then prove it, rather than assuming it:
+
+```bash
+bash /opt/ecampus-live/verify-live.sh          # 22 checks; exits non-zero on the first problem
+curl -sSI https://www.ecampus.abs-univ.com/login.php    # 200 or 302, never 502
+docker compose --project-directory "$APP" ps   # ilias healthy; chat, cron, db running
+```
+
+`verify-live.sh` checks the four containers, the plugin tree and classmap, the
+client name/language/session, the timezone, the cron tick, the PHP limits, the
+public login response, the backup timer and the newest backup's plugin count. If
+it fails, fix the first `[FAIL]` line; do not redeploy blindly.
+
+Clean up afterwards: re-check the `.env` mode (`600`; the default ACL plus
+`ecampus-env-perms` enforce it), and take one fresh backup so the next restore
+does not start from a set that predates this incident.
+
+### 7.8 What this procedure does not restore
+
+- the image `xfim-ilias:2.0.0` — if it is gone, the compose cannot start; it is
+  reproducible from `deploy/Dockerfile` at the deployed commit;
+- the `/opt/ecampus-live` overlay — a copy of `deploy/ecampus/` kept for rollback;
+- the compose file — Coolify re-renders it from the repository on deploy;
+- the Coolify `.env` — recreated from the environment panel on deploy;
+- DNS, certificates and Traefik routing — unchanged by a restore, but they are
+  what decides whether users reach the restored stack.
 
 ---
 
-*End of runbook. Version 1.0 — reviewed after production hardening (CI checks, Redis, CSP, staging).*
+## 8. Related documents
+
+In this repository:
+
+- `README-SETUP.md` — initial installation guide for the prepared set
+- `README-COOLIFY.md` — Coolify deployment guide, and the table of differences
+  between this set and the live stack
+- `backup.sh` — the prepared set's backup script (Part A of this runbook)
+- `verify-config.sh` — offline config validation; not a restore check
+
+In `cthiam23-collab/ecampus.abs-univ.com` (production):
+
+- `deploy/ecampus/README.md` — the live stack: deployment, backup, verify, rollback
+- `deploy/ecampus/backup-vps.sh` — the script that produces the sets restored in Section 7
+- `deploy/ecampus/verify-live.sh` — the 22 checks to run after any restore
+- `deploy/ecampus/candidate-check.sh` — restore drill against an isolated copy
+- `docs/adr/0001-ecampus-deployment-architecture.md` — why the two stacks differ
+
+---
+
+*End of runbook. Version 2.0 — Part A restores the prepared configuration set;
+Part B restores the live production stack.*
