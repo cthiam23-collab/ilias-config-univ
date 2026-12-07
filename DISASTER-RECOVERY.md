@@ -231,4 +231,4 @@ executed is fiction.
 
 ---
 
-*End of runbook. Version 1.0 — reviewed after production hardening (CI/CD, Redis, CSP, staging).*
+*End of runbook. Version 1.0 — reviewed after production hardening (CI checks, Redis, CSP, staging).*

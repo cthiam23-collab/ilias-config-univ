@@ -4,6 +4,12 @@ name: Configuration checks
 # with ILIAS 11, the image builds, and no credential is committed. What it does
 # not prove: that ILIAS boots, that a page renders, that a plugin activates -
 # those need a running container and are listed in README-COOLIFY.md "Checks".
+#
+# What it does not do: push an image to a registry, deploy to the host or to
+# staging, or notify staging. There are no registry credentials here and no
+# packages: write permission, and a deploy is an operator decision
+# (README-COOLIFY.md "Deploy"). A green run is a statement about the files, never
+# about a running server.
 
 on:
   push:

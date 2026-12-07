@@ -127,6 +127,33 @@ extra hostnames in `ilias.ini.php` under `[http]` as a list (`allowed_hosts[]`).
 `verify-config.sh` is static: it proves the files agree with each other and with
 ILIAS 11's expectations, not that a page renders.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request to `main`, in two
+jobs. **Verify configuration** runs `./verify-config.sh`, relaxed `yamllint` on
+both compose files, `docker compose config -q` for the production file and the
+staging overlay (with placeholder passwords), and `sh -n` on the six shell
+scripts. **Build image** builds the `Dockerfile` with
+`docker/build-push-action` and `push: false`, `load: false` — the job exists to
+prove the pinned ILIAS release asset still resolves, and its result stays in the
+actions cache.
+
+The pipeline deliberately does **not**:
+
+- push an image to a registry. There are no registry credentials in this
+  repository and no `packages: write` permission in the workflow, so a push step
+  would fail;
+- deploy to the host or to staging, and does not notify staging. Deployment is
+  the manual step under *Deploy* above, or a Coolify resource an operator
+  creates — which is what the note at the top means by "not what the live
+  instance runs".
+
+A green run therefore says the configuration files agree with each other; it says
+nothing about a running server. Publishing an image would be a deliberate change
+(add `permissions: packages: write`, a registry login step, `push: true`/`load:
+true`, and a read credential on the consuming host) and is not part of this
+workflow today.
+
 ## Plugins
 
 The plugin tree is `<ILIAS>/public/Customizing/global/plugins/<Component>/<Module>/<Slot>/<Name>`
