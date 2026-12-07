@@ -131,6 +131,37 @@ EOF
 check_ini_sections ilias.ini.php server clients setup tools log https
 check_ini_sections client.ini.php server client db auth language layout session cache system log cache_activated_components
 
+# These two counts are quoted in README-COOLIFY.md (5 and 8, "13 section blocks")
+# and INSTALLATION-RUNBOOK.md. Pin the exact sets: a renamed or added block fails
+# here rather than turning into a "40 admin sections configured" claim later.
+# The 40 are runbook checklist rows - database rows an operator sets in the
+# panel - not INI sections; nothing in these files carries an administration
+# value.
+exact_sections() {
+    file="$1"; want="$2"
+    [ -f "$file" ] || { bad "$file is missing"; return; }
+    got="$(grep -oE '^\[[^]]+\]' "$file" | tr -d '[]' | sort | tr '\n' ' ' | sed 's/ $//')"
+    n="$(grep -cE '^\[[^]]+\]' "$file")"
+    if [ "$got" = "$want" ]; then
+        ok "$file holds exactly ${n} sections, as documented"
+    else
+        bad "$file sections are '${got}', documented set is '${want}'"
+    fi
+}
+exact_sections ilias.ini.php "clients https log server tools"
+exact_sections client.ini.php "auth cache client db language layout server session"
+
+# The runbook claims 40 administration rows; count them from the table itself
+# (the numbered smoke tests further down do not count), so a dropped row fails.
+if [ -f INSTALLATION-RUNBOOK.md ] && have awk; then
+    rows="$(awk -F'|' '/^## Step 4/ { exit } /^\| *[0-9]+ *\|/ { gsub(/[^0-9]/, "", $2); print $2 }' INSTALLATION-RUNBOOK.md \
+        | tr '\n' ' ' | sed 's/ $//')"
+    expect="$(seq 1 40 | tr '\n' ' ' | sed 's/ $//')"
+    [ "$rows" = "$expect" ] \
+        && ok "runbook lists administration sections 1-40, as documented" \
+        || bad "runbook administration rows are '${rows}', expected '${expect}'"
+fi
+
 grep -q '^path = "public/data"' ilias.ini.php \
     && ok "ilias.ini.php points [clients] path at public/data (ILIAS 11 docroot layout)" \
     || bad "ilias.ini.php [clients] path is not public/data"

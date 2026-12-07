@@ -8,7 +8,8 @@ running, volumes attached) and turn it into a production-ready eCampus instance.
 It covers:
 
 1. Running the ILIAS setup wizard (create database schema, admin account)
-2. Configuring every administration section (skills, competencies, certificates, etc.)
+2. Walking the 40 administration sections in the table below (skills,
+   competencies, certificates, etc.) and applying each setting in the panel
 3. Creating administrator accounts
 4. Enabling plugins and verifying they load
 5. Final smoke tests before opening to users
@@ -16,6 +17,14 @@ It covers:
 > Run this **after** `docker compose up -d` succeeds and all containers are
 > `healthy`. Do not skip steps — ILIAS 11 will not behave correctly if the
 > setup wizard or post-install configuration is incomplete.
+
+> **The 40 sections are a checklist, not configuration stored here.** Every
+> administration setting below is a database row in the ILIAS schema, written
+> by the panel. The two INI files hold 13 section blocks in total — 8 in
+> `client.ini.php` (`[server] [client] [db] [auth] [language] [layout]
+> [session] [cache]`) and 5 in `ilias.ini.php` (`[server] [clients] [tools]
+> [log] [https]`) — and those are the only blocks ILIAS 11 reads from them.
+> `verify-config.sh` pins both sets, so this stays true.
 
 ---
 
@@ -85,12 +94,12 @@ docker compose exec -T mysql mysql -u ilias_abs -p"$$ILIAS_DB_PASSWORD" -e "SHOW
 
 ---
 
-## Step 3 — Configure every administration section
+## Step 3 — Work through the 40 administration sections
 
-The configuration files in this repository pre-populate all ILIAS admin
-sections via `docker-entrypoint.sh` and the `.ini` templates. After setup,
-verify each section in the **Administration** panel and adjust values for your
-institution.
+The configuration files in this repository do **not** pre-populate these
+sections. Each row below is a database row in the ILIAS schema, written by the
+**Administration** panel; this table is the order to visit them in after setup,
+and the third column names the part of the panel each value lives in.
 
 ### Navigation: Administration → [section]
 
@@ -137,17 +146,19 @@ institution.
 | 39 | **News** | Configuration | News enabled, comments allowed, max 10 items, no email digest |
 | 40 | **Cron / Scheduled Jobs** | Settings | Cron enabled, runs every 5 minutes, user = admin |
 
-### Where each section is pre-configured
+### What is actually pre-configured
 
-| Section | Pre-configured in |
-|---------|-------------------|
-| All sections above | `client.ini.php` and `ilias.ini.php` (templates) |
-| All sections above | `docker-entrypoint.sh` (runtime regeneration) |
-| Plugin list | `client.ini.php` `[plugin]` section (31 plugins) |
+| Item | Where it lives | In this repository |
+|------|----------------|--------------------|
+| The 40 settings above | ILIAS database rows (`settings`, …), written by the panel | no — they are applied here, once, by an operator |
+| Client wiring (8 blocks: `[server]` `[client]` `[db]` `[auth]` `[language]` `[layout]` `[session]` `[cache]`) | `client.ini.php` | yes — `[db]`, `[client] access`, `[language] default` and `[session]` are rendered and patched by `docker-entrypoint.sh` |
+| Global paths and http settings (5 blocks: `[server]` `[clients]` `[tools]` `[log]` `[https]`) | `ilias.ini.php` | yes — rendered from the template on first start; the `[setup]` hash is the installer's |
+| PHP limits (512M / 200M / 210M / 120s / 10000) | `php.ini`, then `conf.d/zz-ecampus.ini` | yes |
+| Plugin code | plugin tree, driven by `plugins/plugins.tsv` | manifest ships with no active row |
 
-> The templates ensure every section has sensible defaults. You only need to
-> review and adjust institution-specific values (departments, skill names,
-> certificate templates, SMTP credentials).
+> Nothing here sets an administration value. A fresh installation has ILIAS's own
+> defaults for all 40 rows; the table above is work to do in the panel, not
+> configuration already applied.
 
 ---
 
@@ -181,7 +192,12 @@ and verify they can access Administration but **cannot** delete the `abs` client
 
 ## Step 5 — Enable and verify plugins
 
-All 31 plugins are listed in `client.ini.php` `[plugin]`. Verify they load:
+No plugin is listed by default. The ILIAS 11 tree already carries the core
+components below (SCORM, H5P, forum, …) — they are modules, not plugins, and no
+INI file lists them. Plugins are the extension under
+`public/Customizing/global/plugins`, declared one row at a time in
+`plugins/plugins.tsv` and installed by `sync-plugins.sh`; that manifest ships
+with every row commented out. Verify what is active:
 
 ```bash
 # List active plugins
@@ -190,8 +206,8 @@ docker compose exec -T ilias-app sh -c '
 '
 ```
 
-| Plugin | Purpose | Verify |
-|--------|---------|--------|
+| Component | Purpose | Verify |
+|-----------|---------|--------|
 | `scorm2004` | SCORM 2004 course packages | Can upload .zip SCORM |
 | `h5p` | Interactive H5P content | Can create H5P activities |
 | `forum` | Course discussion forums | Forum object creatable |
@@ -216,14 +232,18 @@ docker compose exec -T ilias-app sh -c '
 | `feedback` | Feedback forms | Feedback object creatable |
 
 If a plugin fails to load, check `docker compose logs ilias-app` for errors and
-verify the plugin directory exists under `/var/www/ilias/plugins/`.
+verify its directory exists under
+`/var/www/ilias/public/Customizing/global/plugins/<Component>/<Module>/<Slot>/<Name>`
+— the only path ILIAS 11 scans.
 
 ---
 
 ## Step 6 — Configure cron / scheduled jobs
 
-ILIAS 11 runs scheduled tasks via `cli/cron.php`. The stack uses a dedicated
-`ilias-cron` container (every 5 minutes) plus systemd timers on the host.
+ILIAS 11 runs scheduled tasks via `cli/cron.php`. The compose stack runs one
+runner, the `ilias-cron` container, every 5 minutes; the bare-metal path
+(`ilias-cron.timer`) is an alternative to it, never an addition — two runners
+double-run every job.
 
 ### Verify cron is running
 
@@ -314,7 +334,7 @@ Once all smoke tests pass:
 | Setup wizard 500 error | Database not reachable | Verify `mysql` container is `healthy`; check `ILIAS_DB_PASSWORD` |
 | `client.ini.php` not found | Config not copied outside docroot | Run Step 1 again; ensure `/var/www/config/` exists |
 | Login redirects loop | Cookie domain mismatch | Verify `http_path` in `client.ini.php` matches domain |
-| Plugin missing | Plugin directory absent | Check `/var/www/ilias/plugins/<name>/` exists |
+| Plugin missing | Plugin directory absent | Check `/var/www/ilias/public/Customizing/global/plugins/<Component>/<Module>/<Slot>/<name>/` exists |
 | Cron not running | `ilias-cron` container crashed | `docker compose logs ilias-cron`; restart container |
 | Email not sending | SMTP misconfigured | Check `mail_*` settings in `client.ini.php`; test with MailHog |
 | File upload 413 | `client_max_body_size` too small | Check nginx config; default is 256M |

@@ -34,6 +34,32 @@ There is no Java RPC container: ILIAS 11 has no Lucene and the sheet keeps searc
 off (§18.1). The previous `ilias-rpc` service pointed at a jar path that does not
 exist in an ILIAS 11 tree, so it could only crash-loop.
 
+## What the files configure — and what they do not
+
+Two files carry INI settings, and between them they hold **13 section blocks**,
+which is all ILIAS 11 reads from them:
+
+| File | Sections | Count |
+| --- | --- | --- |
+| `ilias.ini.php` | `[server]` `[clients]` `[tools]` `[log]` `[https]` | 5 |
+| `client.ini.php` | `[server]` `[client]` `[db]` `[auth]` `[language]` `[layout]` `[session]` `[cache]` | 8 |
+
+Everything under *Administration* — skills, competencies, certificates, mail,
+cron, search, languages beyond the default, the lot — is **database rows** in the
+ILIAS schema (`settings`, `usr_data`, …), written by the panel and by
+`apply-ecampus-settings.sh` in the operations repository. No file here carries
+them, and no INI section does either.
+
+The 40 administration sections an operator works through are the checklist rows
+1–40 of `INSTALLATION-RUNBOOK.md`. That is a to-do list for a running instance,
+not configuration already present in this repository: the runbook says what to
+set in the panel, and the panel is where it is stored. A summary that counts
+"40 admin sections configured" in these files is counting the checklist.
+
+`verify-config.sh` pins both section sets exactly, so adding or renaming an INI
+section, or a document that quotes a different count, fails the check instead of
+surviving as a claim.
+
 ## This set vs. the live instance
 
 The live eCampus instance is a different stack on the same host, deployed by

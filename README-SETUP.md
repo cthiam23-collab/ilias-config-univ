@@ -20,7 +20,12 @@
 
 This package contains all configuration files needed to set up ILIAS (Open Source Learning Management System) for **ABS University Business School**'s eCampus at `ecampus.abs-univ.com`.
 
-### Features Configured
+### Features to configure
+
+These are capabilities the installation must be set up to use in
+*Administration*; this repository ships the files, not the panel values, which
+are database rows written by the panel (see `README-COOLIFY.md`, "What the files
+configure — and what they do not").
 
 - ✅ **Multi-language support**: French (primary), English, Arabic
 - ✅ **User authentication**: Password-based (LDAP ready)
@@ -251,9 +256,10 @@ systemctl restart apache2
 
 ## Roles & Administrator Accounts
 
-### Pre-configured Accounts
+### Accounts the installation needs
 
-No password is stored in this repository. ILIAS creates its root account during
+None of these exists yet: `root` is created by the setup wizard, `coadmin` by an
+operator. No password is stored in this repository. ILIAS creates its root account during
 setup and forces a password change at the first login; every other account is
 created deliberately, with a password file on the host that is never committed
 (`ecampus-accounts.tsv` and `apply-ecampus-coadmin.sh --accounts` in the
