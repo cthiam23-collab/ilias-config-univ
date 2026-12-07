@@ -1,11 +1,11 @@
 # 🎓 ILIAS Installation & Post-Deploy Runbook
-# ABS University Business School — ILIAS 11 at ecampus.abs-univ.com
+# ABS University Business School — ILIAS 11 (prepared configuration set)
 
 ## Purpose
 
-This runbook tells an operator how to take the deployed ILIAS stack (containers
-running, volumes attached) and turn it into a production-ready eCampus instance.
-It covers:
+This runbook tells an operator how to turn a stack **built from this repository**
+— `docker-compose.yml`: `ilias-app`, `ilias-nginx`, `mysql`, `ilias-cron`,
+`ilias-backup` — into a working eCampus instance. It covers:
 
 1. Running the ILIAS setup wizard (create database schema, admin account)
 2. Walking the 40 administration sections in the table below (skills,
@@ -17,6 +17,15 @@ It covers:
 > Run this **after** `docker compose up -d` succeeds and all containers are
 > `healthy`. Do not skip steps — ILIAS 11 will not behave correctly if the
 > setup wizard or post-install configuration is incomplete.
+
+> **This is not the production deployment plan.** Production runs
+> `xfim-ilias:2.0.0` (Apache, PHP 8.4) with `mariadb:10.11`, a `chat` service and
+> no nginx container, deployed by Coolify from
+> `cthiam23-collab/ecampus.abs-univ.com`; its administration sections already have
+> their own panel history. Service and volume names below (`ilias-app`, `mysql`,
+> `ilias-cron`, `ilias-backup`) belong to this repository's compose file and do
+> not exist on the live host. See `README-COOLIFY.md`, "This set vs. the live
+> instance", and `DISASTER-RECOVERY.md` Part B for the live stack.
 
 > **The 40 sections are a checklist, not configuration stored here.** Every
 > administration setting below is a database row in the ILIAS schema, written
@@ -32,9 +41,9 @@ It covers:
 
 | Item | Where | Notes |
 |------|-------|-------|
-| `.env` filled in | `cp .env.example .env` then edit | `ILIAS_DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `ILIAS_ADMIN_PASSWORD` |
+| `.env` filled in | `cp .env.example .env` then edit | `ILIAS_DB_PASSWORD`, `MYSQL_ROOT_PASSWORD` — the only two with no default |
 | All containers healthy | `docker compose ps` | `healthy` or `running` for all services |
-| Admin access URL | `https://ecampus.abs-univ.com` | Traefik terminates SSL |
+| Admin access URL | the hostname you deploy this set on | On the live host that name is already served by production's Traefik router; a parallel install needs its own hostname |
 
 ---
 
@@ -64,7 +73,7 @@ docker compose exec -T ilias-app sh -c '
 | Action | Result |
 |--------|--------|
 | Creates MySQL schema | Tables in `ilias_abs` database |
-| Creates root admin account | Login: `root`, forced password change at first login |
+| Creates root admin account | Login: `root`, with ILIAS's own default password and a forced change at first login (the setup file sets no admin password) |
 | Creates `abs` client | Client ID `abs`, visible on login page |
 | Writes `ilias.ini.php` + `client.ini.php` | Runtime config merged with entrypoint templates |
 | Sets up cron user | System user for scheduled jobs |
@@ -84,7 +93,8 @@ docker compose exec -T mysql mysql -u ilias_abs -p"$$ILIAS_DB_PASSWORD" -e "SHOW
 ## Step 2 — First login and mandatory password change
 
 1. Open `https://ecampus.abs-univ.com`
-2. Log in as `root` with the password from `.env` (`ILIAS_ADMIN_PASSWORD`)
+2. Log in as `root` — the setup wizard created it with ILIAS's default password;
+   there is no `ILIAS_ADMIN_PASSWORD` variable and the setup file sets none
 3. **You will be forced to change the password** — set a strong one and record it
    in the operations password vault (never in git)
 4. After the change, you land on the Administration dashboard
@@ -258,14 +268,18 @@ docker compose logs --tail=20 ilias-cron
 
 ### Jobs that run automatically
 
-| Job | Schedule | Purpose |
-|-----|----------|---------|
-| `run-jobs` | Every 5 min | ILIAS scheduled jobs (notifications, digests) |
-| `purge-log-files` | Daily 02:00 | Rotate/truncate ILIAS log files |
-| `cleanup-temp-files` | Daily 04:00 | Remove temporary uploads |
-| `send-mail` | Every 10 min | Flush internal mail queue |
+ILIAS 11's CLI has one scheduled entry point, `run-jobs`. Which jobs are due at a
+tick is a panel setting, not a crontab line: `send-mail`, `purge-log-files` and
+`cleanup-temp-files` are not subcommands and a crontab that calls them fails
+silently at every tick.
 
-If cron is not running, jobs will back up and notifications will not send.
+| Item | Where it lives |
+|------|----------------|
+| The runner | `ilias-cron` container, `cli/cron.php run-jobs root abs`, every 300 s |
+| Per-job frequencies | Administration → Cron Jobs (database rows) |
+| What it drives | notifications, digests, temp cleanup, log rotation, as configured there |
+
+If the runner is not up, jobs back up and notifications do not send.
 
 ---
 
@@ -292,6 +306,10 @@ echo | openssl s_client -connect ecampus.abs-univ.com:443 2>/dev/null | openssl 
 If SSL is not provisioned, configure the `letsencrypt` resolver in Coolify's
 Traefik dashboard (or via the `traefik.dynamic.conf` file).
 
+On the live host the production router already claims
+`www.ecampus.abs-univ.com`; this stack needs its own hostname unless it is
+replacing production.
+
 ---
 
 ## Step 8 — Final smoke tests
@@ -307,7 +325,7 @@ Before opening to users, run these checks:
 | 5 | Course creation | Create a test course as `root` | Course appears in repository |
 | 6 | User enrollment | Enroll a test user in the course | User appears in course participants |
 | 7 | File upload | Upload a PDF to a course | File accessible after upload |
-| 8 | Email | Send a test notification | MailHog / SMTP relay receives it |
+| 8 | Email | Send a test notification | SMTP relay receives it (MailHog only under `--profile dev`) |
 | 9 | Backup | Run `docker compose exec ilias-backup /bin/sh /usr/local/bin/backup.sh` | Backup files written to `/backups/` |
 | 10 | Healthcheck | `docker compose ps` | All services `healthy` or `running` |
 
@@ -319,7 +337,7 @@ If any test fails, see the Troubleshooting section below.
 
 Once all smoke tests pass:
 
-1. Record the `root` and `coadmin` passwords in the operations vault
+1. Record the `root` and `coadmin` passwords in the operations vault (both were set here, not read from `.env`)
 2. Document the ILIAS version and commit SHA in `ECAMPUS-ADMIN-CONFIG.md`
 3. Schedule the first monthly disaster-recovery drill (see `DISASTER-RECOVERY.md`)
 4. Remove the test course and test users created during smoke tests
@@ -338,7 +356,7 @@ Once all smoke tests pass:
 | Cron not running | `ilias-cron` container crashed | `docker compose logs ilias-cron`; restart container |
 | Email not sending | SMTP misconfigured | Check `mail_*` settings in `client.ini.php`; test with MailHog |
 | File upload 413 | `client_max_body_size` too small | Check nginx config; default is 256M |
-| Healthcheck `unhealthy` | RPC or DB check failing | Check `docker compose logs ilias-app`; verify MySQL + RPC reachable |
+| Healthcheck `unhealthy` | database or PHP-FPM not reachable | Check `docker compose logs ilias-app`; verify `mysql` is healthy and PHP-FPM listens on 9000 |
 
 ---
 
@@ -352,4 +370,4 @@ Once all smoke tests pass:
 
 ---
 
-*End of runbook. Version 1.0 — covers all ILIAS 11 administration sections, not prototyping.*
+*End of runbook. Version 2.0 — checklist for a stack built from this repository; production has its own panel history and its own restore path (`DISASTER-RECOVERY.md` Part B).*

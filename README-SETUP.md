@@ -3,7 +3,7 @@
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Architecture](#architecture)
+2. [Architecture of this configuration set](#architecture-of-this-configuration-set)
 3. [Files Included](#files-included)
 4. [Server Requirements](#server-requirements)
 5. [Quick Setup](#quick-setup)
@@ -19,6 +19,15 @@
 ## Overview
 
 This package contains all configuration files needed to set up ILIAS (Open Source Learning Management System) for **ABS University Business School**'s eCampus at `ecampus.abs-univ.com`.
+
+**This is the prepared configuration set, not the live instance.** Production runs
+`xfim-ilias:2.0.0` (Apache, PHP 8.4) with `mariadb:10.11` and a chat service on
+Coolify, deployed from `cthiam23-collab/ecampus.abs-univ.com`; nothing in this
+repository produces it. The container stack described below — nginx + PHP-FPM +
+`mysql:8.0` — is what `docker-compose.yml` here defines, and the bare-metal path
+is an alternative to that, not to production. The comparison is in
+`README-COOLIFY.md`, "This set vs. the live instance"; the production restore path
+is `DISASTER-RECOVERY.md` Part B.
 
 ### Features to configure
 
@@ -42,18 +51,21 @@ configure — and what they do not").
 
 ---
 
-## Architecture
+## Architecture of this configuration set
+
+This is the stack `docker-compose.yml` defines, not the live one (see the scope
+note under *Overview*). Replace the hostname below with the one you deploy it on.
 
 ```
-ecampus.abs-univ.com (HTTPS)
+<hostname you deploy it on> (HTTPS)
 └── Docker / Coolify (Web Server)
-    ├── nginx 1.25 (Reverse Proxy + PHP-FPM)
+    ├── nginx 1.27 (reverse proxy)
     │   └── PHP-FPM 8.3 (Application)
     ├── MySQL 8.0+ (Database: ilias_abs)
     ├── ILIAS 11.x (Application)
-    │   ├── client.ini.php (Client conf)
-    │   ├── minimal-config.json (Setup conf)
-    │   └── minimal-config.json (setup conf)
+    │   ├── client.ini.php (8 sections: server, client, db, auth, ...)
+    │   ├── ilias.ini.php (5 sections: server, clients, tools, log, https)
+    │   └── minimal-config.json (setup input, outside the docroot)
     └── External SMTP relay (Email)
 ```
 
@@ -63,7 +75,7 @@ ecampus.abs-univ.com (HTTPS)
 > - **Docker / Coolify** — `docker-compose.yml`, `Dockerfile`, `nginx-ilias.conf`, `.env` (recommended)
 > - **Bare-metal / Apache** — `apache-virtualhost.conf`, `ilias-cron.service` + `ilias-cron.timer`, `01-create-directories.sh`, `README-SETUP.md` steps (alternative)
 >
-> The architecture diagram above shows the **Docker / Coolify** stack. The bare-metal Apache setup uses Apache 2.4 + PHP-FPM + MariaDB 10.6+ per the installation steps below.
+> The architecture diagram above shows the **Docker / Coolify** stack. The bare-metal Apache setup uses Apache 2.4 + PHP-FPM + MariaDB 10.6+ per the installation steps below. Both are paths this repository defines; neither is the live production stack — see the scope note under *Overview*.
 
 ---
 
@@ -101,6 +113,10 @@ ecampus.abs-univ.com (HTTPS)
 
 ## Server Requirements
 
+These are the bare-metal path's versions. The compose stack pins its own
+(`php:8.3-fpm-alpine`, `mysql:8.0`, `nginx:1.27-alpine`). For production's stack,
+see the scope note under *Overview*.
+
 ### Minimum
 - **OS**: Ubuntu 22.04 LTS / Debian 12 / RHEL 8+
 - **CPU**: Dual-core (2+ cores recommended)
@@ -114,7 +130,6 @@ ecampus.abs-univ.com (HTTPS)
 | Web Server | Apache 2.4.x or nginx 1.12+ |
 | PHP | 8.3 or 8.4 (with required extensions) |
 | Database | MySQL 8.0+ or MariaDB 10.6+ |
-| Java | OpenJDK 17 or 21 LTS |
 | Node.js | 16+ (for LESS compilation) |
 | wkhtmltopdf | 0.12.6+ (PDF certificates) |
 | ImageMagick | 6.9+ |
@@ -127,6 +142,8 @@ ecampus.abs-univ.com (HTTPS)
 
 ## Quick Setup
 
+Bare-metal Apache + MariaDB. The container path is `README-COOLIFY.md`.
+
 ### Step 1: Install Dependencies
 
 ```bash
@@ -134,7 +151,7 @@ ecampus.abs-univ.com (HTTPS)
 apt update && apt upgrade -y
 
 # Install web server, database, PHP, Java
-apt install -y apache2 mariadb-server php8.4 php8.4-{gd,mysql,pdo,curl,json,zip,mbstring,intl,xml,opcache,imagick,fileinfo,tokenizer} openjdk-17-jre-headless nodejs npm composer
+apt install -y apache2 mariadb-server php8.4 php8.4-{gd,mysql,pdo,curl,json,zip,mbstring,intl,xml,opcache,imagick,fileinfo,tokenizer} nodejs npm composer
 
 # Install wkhtmltopdf for PDF certificates
 apt install -y wkhtmltopdf
@@ -177,11 +194,14 @@ mysql -u root -p
 
 # Run the setup queries
 CREATE DATABASE ilias_abs CHARACTER SET utf8 COLLATE utf8_general_ci;
-CREATE USER 'ilias_abs'@'127.0.0.1' IDENTIFIED BY 'AbsUniDB2025!Secure';
+CREATE USER 'ilias_abs'@'127.0.0.1' IDENTIFIED BY '<choose-a-strong-password>';
 GRANT ALL PRIVILEGES ON ilias_abs.* TO 'ilias_abs'@'127.0.0.1';
 FLUSH PRIVILEGES;
 EXIT;
 ```
+
+Use the same value as `ILIAS_DB_PASSWORD` in `.env`. No password belongs in this
+repository: a literal one here is a published one.
 
 ### Step 5: Install ILIAS Application
 
@@ -246,11 +266,15 @@ ILIAS 11 has no Java RPC server, so there is no second service to install.
 ```bash
 # Install Let's Encrypt (or use your preferred cert)
 apt install -y certbot python3-certbot-apache
-certbot --apache -d ecampus.abs-univ.com
+certbot --apache -d <your-hostname>
 
 # Restart Apache
 systemctl restart apache2
 ```
+
+On the live host `ecampus.abs-univ.com` and `www.ecampus.abs-univ.com` are served
+by production's own Traefik router; request a certificate for those names only if
+you are replacing production, otherwise give this install its own hostname.
 
 ---
 
@@ -289,7 +313,7 @@ operations repository, ECAMPUS-ADMIN-CONFIG.md §2).
 
 After installation, log in as `root` and visit **Administration → General Settings**:
 
-- **Server tab**: Verify Java server connection
+- **Server tab**: check absolute paths and the PDF renderer (ILIAS 11 has no Java RPC service)
 - **Languages tab**: Ensure French, English, Arabic are set up
 - **Email tab**: Test SMTP connectivity
 - **Cron Jobs tab**: Verify cron jobs are scheduled
@@ -386,9 +410,13 @@ in the compose stack). Run one runner, never both.
 - Rotate log files
 - Review database size
 - Test restore from backup
-- Update Java (OpenJDK)
 
 ### Backup Commands
+
+On the container stack the backup is the `ilias-backup` service
+(`docker compose exec ilias-backup /bin/sh /usr/local/bin/backup.sh`), which
+writes database, `public/data` and the external data tree into `/backups/`. The
+commands below are the bare-metal equivalent.
 
 ```bash
 # Backup ILIAS files
@@ -396,7 +424,7 @@ tar -czf /backups/ilias-files-$(date +%Y%m%d).tar.gz /var/www/ilias/
 tar -czf /backups/ilias-data-$(date +%Y%m%d).tar.gz /var/www/ilias-data/
 
 # Backup database
-mysqldump -u ilias_abs -p'ilias_pass' ilias_abs > /backups/ilias-db-$(date +%Y%m%d).sql
+mysqldump -u ilias_abs -p ilias_abs > /backups/ilias-db-$(date +%Y%m%d).sql   # -p prompts; no password in the shell history
 
 # Backup config
 # client.ini.php lives inside the docroot in ILIAS 11 (public/data/<client>/),
