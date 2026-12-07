@@ -128,7 +128,7 @@ tree disagreeing, which is what `--check` reports.
 ## What is deliberately not here
 
 * **No default plugins.** `ECAMPUS-ADMIN-CONFIG.md` §19.6 targets an empty list;
-  the manifest ships with the header and two commented examples.
+  the manifest ships with the header and three commented examples.
 * **No plugin database writes by hand.** Plugin tables belong to the plugin's own
   update steps, run by `cli/setup.php update`.
 * **No core patches in `Customizing/`.** A patched core file is invisible to the
