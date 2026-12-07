@@ -1,6 +1,21 @@
 # ===========================================================================
 # ILIAS 11.4 - ABS University eCampus (Coolify / Docker Compose)
 # ---------------------------------------------------------------------------
+# This file is the stack this configuration set *targets*: PHP 8.3-FPM in
+# `ilias-abs`, an nginx sidecar in front of it, mysql:8.0, Redis for sessions.
+# It is NOT what the live instance runs. Production is `xfim-ilias:2.0.0`
+# (srsolutions/ilias 11.4, Apache + mod_php, PHP 8.4) with `mariadb:10.11`, a
+# `chat` service and no nginx or Redis container, rendered by Coolify from
+# deploy/docker-compose.yaml in cthiam23-collab/ecampus.abs-univ.com.
+#
+# The differences are not cosmetic: this file mounts the docroot at
+# /var/www/ilias/public where production uses /var/www/html/public, defaults to
+# the database and user `ilias_abs` where production uses `ilias`, and reads
+# MYSQL_ROOT_PASSWORD where production reads MARIADB_ROOT_PASSWORD. It is
+# therefore not a drop-in replacement for the live stack: deploying it replaces
+# the stack and needs the live database exported into this one. The table is in
+# README-COOLIFY.md, "This set vs. the live instance".
+#
 # Values that also appear in ECAMPUS-ADMIN-CONFIG.md section 7.1 are set here
 # with the sheet's numbers: memory 512M, upload 200M, post 210M, execution 120s,
 # max_input_vars 10000. The sheet wins over any number previously in this file.
@@ -104,6 +119,9 @@ services:
 
   # -----------------------------------------------------------------------
   # MySQL 8.0 - the version ILIAS 11 documents as supported alongside MariaDB.
+  # The live instance runs MariaDB 10.11 instead; its dump would have to be
+  # restored here (and the `ilias` database/user renamed to `ilias_abs`, or the
+  # defaults below changed) before this service could stand in for it.
   # -----------------------------------------------------------------------
   mysql:
     image: mysql:8.0
@@ -138,7 +156,9 @@ services:
       - ilias-network
 
   # -----------------------------------------------------------------------
-  # nginx - serves the docroot, proxies PHP to ilias-app:9000
+  # nginx - serves the docroot, proxies PHP to ilias-app:9000.
+  # The live instance has no proxy container: Apache in `xfim-ilias` serves the
+  # application directly on port 80.
   # -----------------------------------------------------------------------
   ilias-nginx:
     image: nginx:1.27-alpine

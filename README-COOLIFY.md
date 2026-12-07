@@ -9,11 +9,16 @@ and backup runners, and the plugin extension. Values come from
 the sheet wins and this file says why.
 
 > This repository is not what the live instance runs. Production is image
-> `xfim-ilias` on Coolify, built from `cthiam23-collab/ecampus.abs-univ.com`
+> `xfim-ilias:2.0.0` on Coolify, built from `cthiam23-collab/ecampus.abs-univ.com`
 > (`deploy/`). These files are the prepared configuration set; deploying them is
-> an operator decision.
+> an operator decision. The differences between the two stacks are listed under
+> *This set vs. the live instance* below and repeated at the top of
+> `docker-compose.yml`.
 
 ## What runs
+
+The table describes `docker-compose.yml` in this repository — the stack this set
+targets, not the live one (next section).
 
 | Service | Image | Role |
 | --- | --- | --- |
@@ -28,6 +33,46 @@ the sheet wins and this file says why.
 There is no Java RPC container: ILIAS 11 has no Lucene and the sheet keeps search
 off (§18.1). The previous `ilias-rpc` service pointed at a jar path that does not
 exist in an ILIAS 11 tree, so it could only crash-loop.
+
+## This set vs. the live instance
+
+The live eCampus instance is a different stack on the same host, deployed by
+Coolify from `deploy/docker-compose.yaml` in
+`cthiam23-collab/ecampus.abs-univ.com` (application
+`uukecqyq579nmhuet94gop2u`, branch `main`). Nothing in this repository produces
+it, and `docker-compose.yml` here is not a drop-in replacement for it:
+
+| | this configuration set | live instance (`deploy/docker-compose.yaml`) |
+| --- | --- | --- |
+| web server | `nginx:1.27-alpine` sidecar proxying PHP-FPM | Apache + mod_php inside the application image, no proxy container |
+| application image | `ilias-abs:11.4`, built from `Dockerfile` here (`php:8.3-fpm-alpine`) | `xfim-ilias:2.0.0`, built from the operations repository (`srsolutions/ilias:11.4-php8.4-apache`), `pull_policy: never` |
+| PHP version | 8.3, FPM pool | 8.4, mod_php |
+| document root | `/var/www/ilias/public` | `/var/www/html/public` |
+| data directory | `/var/www/ilias-data` | `/var/iliasdata/ilias` |
+| database | `mysql:8.0`, database and user `ilias_abs` | `mariadb:10.11` (digest-pinned), database and user `ilias` |
+| database root secret | `MYSQL_ROOT_PASSWORD` | `MARIADB_ROOT_PASSWORD` |
+| PHP sessions | `redis:7-alpine` (`volatile-lru`) | no Redis container; file sessions configured by `zz-ecampus-session.ini` mounted from `/opt/ecampus-live` |
+| chat | none | `chat` service: Node chat server from the same image on port 8585, path-routed at `/socket.io` |
+| plugins | `plugins/plugins.tsv` applied by `sync-plugins.sh` into a volume | suite baked into the image; 25 plugin trees in the `customizing` volume |
+| installation | `ILIAS_AUTO_INSTALL=1` once, then `cli/setup.php install` | `ILIAS_AUTO_SETUP=0`; the image's baked init creates the installation |
+
+**Why the divergence is left in place.** This repository is the *prepared* set:
+the place where the image, both INI templates, nginx, the PHP limits and the
+plugin manifest are reviewed together and checked offline by `verify-config.sh`.
+Rebuilding it around Apache and MariaDB would duplicate `xfim-ilias`'s
+`Dockerfile`, and none of that could be verified from here without a running
+host, while the live compose is the layer that already has a documented rollback.
+The honest state is therefore two stacks with one being production, and this
+table saying so.
+
+**What aligning would cost.** Deploying this set as it stands *replaces* the
+stack rather than merging into it: it brings its own `mysql` service and its own
+docroot layout, so the live MariaDB data would have to be exported and restored
+into that service, and the `ilias` database and user renamed to `ilias_abs` (or
+the compose defaults changed to match). The live `chat` service and the
+`/opt/ecampus-live` overlay have no counterpart here. None of that is a
+configuration change this repository can make on its own; it is an operator
+decision, like any other deploy of this set.
 
 ## Deploy
 
