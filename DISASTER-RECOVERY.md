@@ -118,8 +118,9 @@ strip the leading component. This replaces the volume's contents — that is the
 point of a restore.
 
 ```bash
+# `cat`, not `zcat`: tar -xz decompresses, so the stream must stay gzipped
 docker compose exec -T ilias-backup sh -c \
-  'zcat /backups/ilias-data-YYYYMMDDTHHMMSSZ.tar.gz' \
+  'cat /backups/ilias-data-YYYYMMDDTHHMMSSZ.tar.gz' \
   | docker run --rm -i -v ilias-ecampus_ilias-data:/target alpine:3.20 sh -c \
       'find /target -mindepth 1 -delete && tar -xzpf - -C /target --strip-components=1 --numeric-owner'
 ```
@@ -130,7 +131,7 @@ The archive holds `data/`, the volume mounts at `/var/www/ilias/public/data`:
 
 ```bash
 docker compose exec -T ilias-backup sh -c \
-  'zcat /backups/ilias-public-data-YYYYMMDDTHHMMSSZ.tar.gz' \
+  'cat /backups/ilias-public-data-YYYYMMDDTHHMMSSZ.tar.gz' \
   | docker run --rm -i -v ilias-ecampus_ilias-public-data:/target alpine:3.20 sh -c \
       'find /target -mindepth 1 -delete && tar -xzpf - -C /target --strip-components=1 --numeric-owner'
 ```
@@ -245,11 +246,17 @@ at the next boot rather than being skipped.
 > 1,172 are the `ilias` schema and the rest `mysql`/`sys`; the `awk` slice in 7.5
 > selects exactly those 1,172, contains no `mysql.user` rows and no `GRANT`
 > lines; the archives list `./default/…` (`iliasdata`) and `./config/…`
-> (`public-data`). Importing the slice into a **second** MariaDB 10.11 started
-> beside the live stack was killed by the host before it finished — 32 GB RAM with
-> swap already exhausted (8190/8191 MB) — so the import is **not** end-to-end
-> proven. Prove it in a drill on a host with headroom (`candidate-check.sh` builds
-> one); do not start a second database on the production host to find out.
+> (`public-data`).
+>
+> **Drilled end-to-end 2026-12-07** against an isolated Docker engine on a machine
+> with headroom, not the production host: the corrected slice loaded 1,172 tables
+> and 3 `usr_data` rows into a blank MariaDB 10.11; the restored `client.ini.php`
+> is byte-identical to production (same sha256, owner `33:33`, mode `640`); the
+> restored volumes carry 161 `iliasdata` files, 7 `public-data` files and 25
+> `plugin.php`. The drill found two defects, fixed in 7.5 and 7.6: the dump's
+> prologue must be kept, and the archives must not be decompressed twice. An
+> earlier attempt on the production host was killed by memory pressure (32 GB,
+> swap exhausted) — do not run a drill there.
 
 Not in the backup, and needed as well: the image `xfim-ilias:2.0.0` on the host,
 the compose file (Coolify holds it; the repository is the source), the
@@ -304,11 +311,20 @@ rotation: restoring `mysql.user` reverts the root password to the one at backup
 time, the `MARIADB_ROOT_PASSWORD` in the container environment no longer matches,
 and `db` refuses every login.
 
-So restore the `ilias` database only — slice it out of the all-databases file:
+So restore the `ilias` database only — keep the dump's prologue and that one
+database:
 
 ```bash
 gunzip -c "$B/mariadb-all.sql.gz" \
-  | awk 'BEGIN{on=0} /^USE `ilias`;/{on=1} on && /^USE `(mysql|sys|performance_schema)`;/{exit} on' \
+  | awk '
+      done { next }
+      /^USE `/ {
+        if ($0 ~ /^USE `ilias`;/) { print; next }
+        done = 1; next
+      }
+      /^CREATE DATABASE/ && $0 !~ /`ilias`/ { next }
+      { print }
+    ' \
   | docker compose --project-directory "$APP" exec -T db sh -c \
       'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
 
@@ -317,21 +333,25 @@ docker compose --project-directory "$APP" exec -T db sh -c \
   'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "SELECT COUNT(*) FROM ilias.usr_data;"'
 ```
 
-Restoring the whole file instead (drop the `awk` stage) also rewrites `mysql` and
-`sys`; do that only when the root password has not changed since the backup, or
-when the old `.env` is being restored with it.
+Two details in that `awk` are load-bearing, and the drill found both:
+
+- **it keeps the prologue.** The file starts with `SET FOREIGN_KEY_CHECKS=0`,
+  `SET NAMES utf8mb4` and the other session settings. A slice that starts at
+  `USE \`ilias\`;` loses them and the import dies partway through with
+  `ERROR 1005 … Can't create table `ilias`.`tst_defaults_marks` (errno: 150)`.
+- **it never calls `exit`.** Exiting at the next database closes the pipe,
+  `gunzip` takes SIGPIPE, and a shell with `set -o pipefail` aborts the restore
+  with 141 even though every row was imported. The `done` flag consumes the rest
+  of the stream instead.
+
+The prologue also carries `CREATE DATABASE /*!32312 IF NOT EXISTS*/ \`ilias\``, so
+the database is created when absent and no separate step is needed. Restoring the
+whole file instead (drop the `awk` stage) also rewrites `mysql` and `sys`; do that
+only when the root password has not changed since the backup, or when the old
+`.env` is being restored with it.
 
 The dump is `utf8mb3`, ILIAS's schema charset; there is no conversion step, so
 let `mariadb` read it as it is.
-
-The slice starts at `USE \`ilias\`;` — it does not create the database. On the
-live host `ilias` already exists; on a blank target (a drill host) create it
-first, or the import stops at line 1 with `Unknown database 'ilias'`:
-
-```bash
-docker compose --project-directory "$APP" exec -T db sh -c \
-  'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "CREATE DATABASE IF NOT EXISTS ilias CHARACTER SET utf8 COLLATE utf8_general_ci"'
-```
 
 ### 7.6 Restore the file volumes
 
@@ -340,16 +360,20 @@ host path. `-p` and `--numeric-owner` keep the ownership the archive recorded
 (`www-data` in the image), and `find -delete` makes this a replacement rather
 than a merge.
 
+The archives are already gzipped and `tar -xz` decompresses them itself, so feed
+the `.tar.gz` straight in — piping `gunzip -c` into `tar -xz` decompresses twice
+and fails with `tar: invalid magic` (the drill hit this too).
+
 ```bash
 # uploaded files, certificates, chat config
-gunzip -c "$B/iliasdata.tar.gz" \
-  | docker run --rm -i -v "${VOL}_iliasdata:/target" alpine:3.20 sh -c \
-      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner'
+docker run --rm -i -v "${VOL}_iliasdata:/target" alpine:3.20 sh -c \
+  'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner' \
+  < "$B/iliasdata.tar.gz"
 
 # client.ini.php, global.php, logs
-gunzip -c "$B/public-data.tar.gz" \
-  | docker run --rm -i -v "${VOL}_publicdata:/target" alpine:3.20 sh -c \
-      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner'
+docker run --rm -i -v "${VOL}_publicdata:/target" alpine:3.20 sh -c \
+  'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner' \
+  < "$B/public-data.tar.gz"
 ```
 
 `customizing` only when the manifest says `customizing=volume` and the volume is
@@ -357,9 +381,10 @@ still mounted; when it says `image-owned`, the tree comes from the image and
 there is no volume to write:
 
 ```bash
-grep -q '^customizing=volume$' "$B/manifest.txt" && gunzip -c "$B/customizing.tar.gz" \
-  | docker run --rm -i -v "${VOL}_customizing:/target" alpine:3.20 sh -c \
-      'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner'
+grep -q '^customizing=volume$' "$B/manifest.txt" && docker run --rm -i \
+  -v "${VOL}_customizing:/target" alpine:3.20 sh -c \
+  'find /target -mindepth 1 -delete && tar -xzpf - -C /target --numeric-owner' \
+  < "$B/customizing.tar.gz"
 ```
 
 Ownership is now the archive's. If a host reports the wrong owner, compare
