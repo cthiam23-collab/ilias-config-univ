@@ -1,0 +1,39 @@
+# Plugin manifest - ABS University eCampus live ILIAS 11
+#
+# One row per plugin that sync-plugins.sh should install or upgrade. Columns
+# are TAB separated. Blank lines and lines starting with # are ignored. The
+# header row is required and is not a plugin.
+#
+#   component  module  slot  plugin  source  ref  owner
+#
+# component  Services or Modules - the first level below
+#            public/Customizing/global/plugins.
+# module     The ILIAS component that defines the slot (UIComponent,
+#            Repository, Exercise, ...).
+# slot       The slot name the component publishes (UserInterfaceHook,
+#            RepositoryObject, AssignmentHook, ...). The first four columns
+#            form the path ILIAS scans; a wrong slot means the plugin is
+#            silently never listed.
+# plugin     Directory name of the plugin.
+# source     git URL, `local/<name>` for a tree under /opt/ecampus/local, or
+#            an absolute path. The live image has no git binary: git rows need
+#            an image rebuild with git, or a host-side clone under
+#            /opt/ecampus/local (recommended today).
+# ref        Branch, tag or commit. Pin a tag or commit; a branch is what turns
+#            "it worked yesterday" into an incident. Use HEAD only for a local
+#            directory, where ref is not read.
+# owner      Person or role accountable for upgrading or removing it.
+#
+# The 25 plugins baked into xfim-ilias:2.0.0 are NOT listed here. They are the
+# baseline and sync-plugins.sh --check verifies every one of them (plugin.php,
+# classmap and plugin_data) on every run. Listing them here would make --apply
+# try to re-fetch code that already ships in the image.
+#
+# Adding a plugin:
+#   1. put the tree under /opt/ecampus/local/<Name>/ (or clone it on the host)
+#   2. append:  Services<TAB>UIComponent<TAB>UserInterfaceHook<TAB>Name<TAB>local/Name<TAB>HEAD<TAB>owner
+#   3. /opt/ecampus/sync-plugins.sh --check    (exit 1 while it is not deployed)
+#   4. /opt/ecampus/sync-plugins.sh --apply
+#   5. --apply --with-setup-update if the plugin has a database schema
+#   6. activate in Administration -> Extending ILIAS -> Plugins
+component	module	slot	plugin	source	ref	owner

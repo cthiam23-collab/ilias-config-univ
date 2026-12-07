@@ -1,0 +1,13 @@
+[Unit]
+Description=eCampus ILIAS backup (MariaDB + iliasdata + public data)
+Documentation=file:/opt/ecampus-live/README.md
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=BACKUP_RETENTION_DAYS=7
+ExecStart=/usr/local/sbin/ecampus-backup.sh uukecqyq579nmhuet94gop2u /var/backups/ecampus
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

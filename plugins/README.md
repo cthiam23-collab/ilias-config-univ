@@ -11,7 +11,7 @@ names `./public/Customizing/global/plugins` in its `autoload.classmap`, so a
 plugin is only real once the classmap has been rebuilt. That is the whole
 mechanism this folder wraps.
 
-In this stack the directory is a volume (`ilias-plugins`), so plugin code is not
+In this stack the directory is a volume (`ilias-customizing`), so plugin code is not
 part of the image: a redeploy replaces ILIAS and keeps the plugins, and a plugin
 removal never needs an image rebuild.
 

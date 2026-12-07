@@ -9,16 +9,25 @@ and backup runners, and the plugin extension. Values come from
 the sheet wins and this file says why.
 
 > This repository is not what the live instance runs. Production is image
-> `xfim-ilias:2.0.0` on Coolify, built from `cthiam23-collab/ecampus.abs-univ.com`
+> `xfim-ilias` on Coolify, built from `cthiam23-collab/ecampus.abs-univ.com`
 > (`deploy/`). These files are the prepared configuration set; deploying them is
-> an operator decision. The differences between the two stacks are listed under
-> *This set vs. the live instance* below and repeated at the top of
-> `docker-compose.yml`.
+> an operator decision.
+>
+> **Live implementation (2026-12-06).** The settings from this set that apply to
+> the live image were ported to `live-overlay/` and applied: the Customizing
+> named volume, the manifest/classmap verifier, the French client and 3600 s
+> session, Africa/Algiers, the 5-minute cron, the PHP session ini, and a daily
+> backup timer. A Coolify deployment **re-reads the compose from Git** and
+> overwrites the database/rendered compose; the overlay is now committed and
+> pushed on `origin/main` (`f779eaa`, runbook `757dfc8`, rollback fix `8f4fb95`,
+> path move `4f0187b`). The runtime overlay is at `/opt/ecampus-live`; two full
+> deployments have been verified. See `live-overlay/README.md` for the
+> exact state, the deploy incident, the restore command and the rollback. The
+> prepared nginx/FPM compose in this repository is still not deployed, because
+> replacing the image would drop the 25 plugins, the chat server, OIDC and the
+> branding.
 
 ## What runs
-
-The table describes `docker-compose.yml` in this repository — the stack this set
-targets, not the live one (next section).
 
 | Service | Image | Role |
 | --- | --- | --- |
@@ -33,72 +42,6 @@ targets, not the live one (next section).
 There is no Java RPC container: ILIAS 11 has no Lucene and the sheet keeps search
 off (§18.1). The previous `ilias-rpc` service pointed at a jar path that does not
 exist in an ILIAS 11 tree, so it could only crash-loop.
-
-## What the files configure — and what they do not
-
-Two files carry INI settings, and between them they hold **13 section blocks**,
-which is all ILIAS 11 reads from them:
-
-| File | Sections | Count |
-| --- | --- | --- |
-| `ilias.ini.php` | `[server]` `[clients]` `[tools]` `[log]` `[https]` | 5 |
-| `client.ini.php` | `[server]` `[client]` `[db]` `[auth]` `[language]` `[layout]` `[session]` `[cache]` | 8 |
-
-Everything under *Administration* — skills, competencies, certificates, mail,
-cron, search, languages beyond the default, the lot — is **database rows** in the
-ILIAS schema (`settings`, `usr_data`, …), written by the panel and by
-`apply-ecampus-settings.sh` in the operations repository. No file here carries
-them, and no INI section does either.
-
-The 40 administration sections an operator works through are the checklist rows
-1–40 of `INSTALLATION-RUNBOOK.md`. That is a to-do list for a running instance,
-not configuration already present in this repository: the runbook says what to
-set in the panel, and the panel is where it is stored. A summary that counts
-"40 admin sections configured" in these files is counting the checklist.
-
-`verify-config.sh` pins both section sets exactly, so adding or renaming an INI
-section, or a document that quotes a different count, fails the check instead of
-surviving as a claim.
-
-## This set vs. the live instance
-
-The live eCampus instance is a different stack on the same host, deployed by
-Coolify from `deploy/docker-compose.yaml` in
-`cthiam23-collab/ecampus.abs-univ.com` (application
-`uukecqyq579nmhuet94gop2u`, branch `main`). Nothing in this repository produces
-it, and `docker-compose.yml` here is not a drop-in replacement for it:
-
-| | this configuration set | live instance (`deploy/docker-compose.yaml`) |
-| --- | --- | --- |
-| web server | `nginx:1.27-alpine` sidecar proxying PHP-FPM | Apache + mod_php inside the application image, no proxy container |
-| application image | `ilias-abs:11.4`, built from `Dockerfile` here (`php:8.3-fpm-alpine`) | `xfim-ilias:2.0.0`, built from the operations repository (`srsolutions/ilias:11.4-php8.4-apache`), `pull_policy: never` |
-| PHP version | 8.3, FPM pool | 8.4, mod_php |
-| document root | `/var/www/ilias/public` | `/var/www/html/public` |
-| data directory | `/var/www/ilias-data` | `/var/iliasdata/ilias` |
-| database | `mysql:8.0`, database and user `ilias_abs` | `mariadb:10.11` (digest-pinned), database and user `ilias` |
-| database root secret | `MYSQL_ROOT_PASSWORD` | `MARIADB_ROOT_PASSWORD` |
-| PHP sessions | `redis:7-alpine` (`volatile-lru`) | no Redis container; file sessions configured by `zz-ecampus-session.ini` mounted from `/opt/ecampus-live` |
-| chat | none | `chat` service: Node chat server from the same image on port 8585, path-routed at `/socket.io` |
-| plugins | `plugins/plugins.tsv` applied by `sync-plugins.sh` into a volume | suite baked into the image; 25 plugin trees in the `customizing` volume |
-| installation | `ILIAS_AUTO_INSTALL=1` once, then `cli/setup.php install` | `ILIAS_AUTO_SETUP=0`; the image's baked init creates the installation |
-
-**Why the divergence is left in place.** This repository is the *prepared* set:
-the place where the image, both INI templates, nginx, the PHP limits and the
-plugin manifest are reviewed together and checked offline by `verify-config.sh`.
-Rebuilding it around Apache and MariaDB would duplicate `xfim-ilias`'s
-`Dockerfile`, and none of that could be verified from here without a running
-host, while the live compose is the layer that already has a documented rollback.
-The honest state is therefore two stacks with one being production, and this
-table saying so.
-
-**What aligning would cost.** Deploying this set as it stands *replaces* the
-stack rather than merging into it: it brings its own `mysql` service and its own
-docroot layout, so the live MariaDB data would have to be exported and restored
-into that service, and the `ilias` database and user renamed to `ilias_abs` (or
-the compose defaults changed to match). The live `chat` service and the
-`/opt/ecampus-live` overlay have no counterpart here. None of that is a
-configuration change this repository can make on its own; it is an operator
-decision, like any other deploy of this set.
 
 ## Deploy
 
@@ -182,9 +125,16 @@ documented first-login step.
 | compose | `docker compose config -q` | exit 0 |
 | container health | `docker compose ps` | `ilias-app` healthy |
 | application health | `docker compose exec ilias-app /healthcheck.sh` | `OK: php-fpm, docroot, database and disk` |
-| ILIAS installation state | `docker compose exec ilias-app php cli/setup.php status` | `installed: true`, no pending update |
+| ILIAS installation state | `docker compose exec ilias-app php cli/setup.php status` | no pending update (see the `is_installed` caveat below) |
 | plugins | `docker compose exec ilias-app /opt/ecampus/sync-plugins.sh --check` | exit 0 (empty manifest = nothing to check) |
 | login page | `curl -sSI https://www.ecampus.abs-univ.com/login.php` | `200` or `302`, never `502` |
+
+`is_installed` is a weak signal, not a health check: ILIAS 11's
+`class.ilSetupMetricsCollectedObjective` reports it true only when both INI
+resources load, and `ClientIdReadObjective` counts every directory under
+`public/data` as a candidate client. A normal installation has `default/` and
+`config/` there, so the flag reads `false` while the site works. Treat a pending
+update line, a failed database query or a broken login page as the real signal.
 
 That last row needs the right `Host` header. ILIAS 11 rejects a request whose
 `HTTP_HOST` is not the host in `http_path`, the SOAP host, or `localhost`: it
@@ -198,39 +148,12 @@ extra hostnames in `ilias.ini.php` under `[http]` as a list (`allowed_hosts[]`).
 `verify-config.sh` is static: it proves the files agree with each other and with
 ILIAS 11's expectations, not that a page renders.
 
-## Continuous integration
-
-`.github/workflows/ci.yml` runs on every push and pull request to `main`, in two
-jobs. **Verify configuration** runs `./verify-config.sh`, relaxed `yamllint` on
-both compose files, `docker compose config -q` for the production file and the
-staging overlay (with placeholder passwords), and a syntax parse of every shell
-script with the interpreter its shebang names (`sh` for dash scripts, `bash`
-for the two that use it). **Build image** builds the `Dockerfile` with
-`docker/build-push-action` and `push: false`, `load: false` — the job exists to
-prove the pinned ILIAS release asset still resolves, and its result stays in the
-actions cache.
-
-The pipeline deliberately does **not**:
-
-- push an image to a registry. There are no registry credentials in this
-  repository and no `packages: write` permission in the workflow, so a push step
-  would fail;
-- deploy to the host or to staging, and does not notify staging. Deployment is
-  the manual step under *Deploy* above, or a Coolify resource an operator
-  creates — which is what the note at the top means by "not what the live
-  instance runs".
-
-A green run therefore says the configuration files agree with each other; it says
-nothing about a running server. Publishing an image would be a deliberate change
-(add `permissions: packages: write`, a registry login step, `push: true`/`load:
-true`, and a read credential on the consuming host) and is not part of this
-workflow today.
-
 ## Plugins
 
 The plugin tree is `<ILIAS>/public/Customizing/global/plugins/<Component>/<Module>/<Slot>/<Name>`
-and it lives on its own volume, so plugins survive a redeploy and never need an
-image rebuild.
+and it lives on its own volume, so plugin data survives container recreation and
+never needs an image rebuild. A Coolify deploy only keeps that volume mounted if
+the repository compose carries the overlay; see `live-overlay/README.md`.
 
 ```bash
 # 1. add a row to plugins/plugins.tsv (slot path, source, pinned ref, owner)

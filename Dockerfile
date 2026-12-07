@@ -124,6 +124,7 @@ RUN set -eux; \
 # (with the [system] ids) and the entrypoint only patches keys in the file it
 # finds. A rendered stand-in would look installed and block a later install.
 COPY ilias.ini.php minimal-config.json /opt/ecampus/templates/
+COPY ilias-setup-roles.sql /opt/ecampus/sql/ilias-setup-roles.sql
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY healthcheck.sh /healthcheck.sh
 COPY sync-plugins.sh /opt/ecampus/sync-plugins.sh

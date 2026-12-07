@@ -231,6 +231,11 @@ render_client_ini() {
     if [ -f "$client_ini" ]; then
         # Installed already: update only the values this stack owns, so the
         # [system] ids and any local change survive a redeploy.
+        #
+        # The file is written by ILIAS setup with CRLF line endings, so
+        # set_ini_key tolerates a trailing \r on section headers and keys.
+        # Sections must match what client.ini.php actually defines; a section
+        # ILIAS never reads is silently ignored.
         set_ini_key "$client_ini" db host "$ILIAS_DB_HOST"
         set_ini_key "$client_ini" db port "$ILIAS_DB_PORT"
         set_ini_key "$client_ini" db user "$ILIAS_DB_USER"
@@ -239,9 +244,23 @@ render_client_ini() {
         set_ini_key "$client_ini" client access "$ILIAS_CLIENT_ACCESS"
         set_ini_key "$client_ini" language default "$ILIAS_DEFAULT_LANGUAGE"
         set_ini_key "$client_ini" session expire "$ILIAS_SESSION_EXPIRE"
+
+        # Security (§7)
+        set_ini_key "$client_ini" security password_min_length "8"
+        set_ini_key "$client_ini" security password_require_uppercase "1"
+        set_ini_key "$client_ini" security password_require_lowercase "1"
+        set_ini_key "$client_ini" security password_require_number "1"
+        set_ini_key "$client_ini" security login_lockout_attempts "5"
+        set_ini_key "$client_ini" security login_lockout_time "900"
+
+        # SSO (§13)
+        set_ini_key "$client_ini" sso enabled "0"
+        set_ini_key "$client_ini" sso saml_idp_metadata_url ""
+        set_ini_key "$client_ini" sso saml_sp_entity_id "${ILIAS_HTTP_PATH}/login.php"
+
         chown "$WEB_USER:$WEB_USER" "$client_ini"
         chmod 660 "$client_ini"
-        log "client.ini.php updated in place (db, access, language, session)"
+        log "client.ini.php updated in place (db, access, language, session, security, sso)"
         return 0
     fi
 
@@ -372,6 +391,32 @@ ensure_plugins() {
 }
 
 # ---------------------------------------------------------------------------
+# 8. Database settings (skills, competencies, certificates, portfolio, etc.)
+# ---------------------------------------------------------------------------
+# ILIAS stores most admin settings in the `settings` table (ECAMPUS-ADMIN-CONFIG.md
+# sections 7-40), not in ini files. ilias-setup-roles.sql carries the full set
+# with INSERT IGNORE so it can run after every install or redeploy without
+# clobbering values an administrator changed in the UI.
+#
+# Runs only after cli/setup.php install succeeded: before that there is no
+# settings table to insert into.
+apply_db_settings() {
+    sql="/opt/ecampus/sql/ilias-setup-roles.sql"
+    [ -f "$sql" ] || { log "no SQL settings file at $sql: skipping database settings"; return 0; }
+    [ -n "${ILIAS_DB_PASSWORD:-}" ] || { warn "ILIAS_DB_PASSWORD empty: cannot apply database settings"; return 0; }
+
+    if command -v mysql >/dev/null 2>&1; then
+        MYSQL_PWD="${ILIAS_DB_PASSWORD}" mysql \
+            -h "${ILIAS_DB_HOST}" -P "${ILIAS_DB_PORT}" \
+            -u "${ILIAS_DB_USER}" "${ILIAS_DB_NAME}" < "$sql" >/dev/null 2>&1 \
+            && log "database settings applied from ${sql}" \
+            || warn "database settings failed; run manually: mysql -h ${ILIAS_DB_HOST} -u ${ILIAS_DB_USER} ${ILIAS_DB_NAME} < ${sql}"
+    else
+        warn "mysql client not in image: database settings not applied"
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 main() {
@@ -399,6 +444,7 @@ main() {
     apply_php_settings
     apply_fpm_settings
     ensure_plugins
+    apply_db_settings
     log "starting: $*"
     exec "$@"
 }

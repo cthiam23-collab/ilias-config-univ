@@ -399,6 +399,14 @@ if [ -f "$manifest" ]; then
     grep -q 'ilias_max_version' sync-plugins.sh \
         && ok "sync-plugins.sh reads plugin.php as ILIAS defines it (\$id/\$version/\$ilias_max_version)" \
         || bad "sync-plugins.sh does not read plugin.php's ILIAS metadata"
+    # The volume name is duplicated in the compose file and the plugin README.
+    # When they drift, the operator mounts one volume and documents another.
+    if grep -q 'ilias-customizing:/var/www/ilias/public/Customizing' docker-compose.yml \
+        && grep -q '`ilias-customizing`' plugins/README.md; then
+        ok "compose and plugin documentation name the same Customizing volume"
+    else
+        bad "docker-compose.yml and plugins/README.md disagree on the Customizing volume name"
+    fi
 fi
 
 # ---------------------------------------------------------------------------

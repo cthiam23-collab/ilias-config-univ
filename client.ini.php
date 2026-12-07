@@ -1,7 +1,7 @@
 ; ===========================================================================
 ; ILIAS 11 client configuration - client_id "abs" - ABS University eCampus
 ; ---------------------------------------------------------------------------
-; TEMPLATE. docker-entrypoint.sh renders it with envsubst to
+; TEMPLATE. docker-entrypoint.sh renders this file with envsubst to
 ;   /var/www/ilias/public/data/${ILIAS_CLIENT_ID}/client.ini.php
 ; which is where [clients] path = "public/data" in ilias.ini.php points.
 ;
@@ -12,7 +12,8 @@
 ; installation keeps its ids.
 ;
 ; Section and key names follow docs/configuration/settings/ini-file.md at
-; tag v11.4. Anything else in this file would be ignored by ILIAS.
+; tag v11.4. Keys ILIAS does not read silently do nothing - this file only
+; carries sections ILIAS actually reads.
 ; ===========================================================================
 
 [server]
@@ -49,7 +50,24 @@ expire = "${ILIAS_SESSION_EXPIRE}"
 
 [cache]
 activate_global_cache = "1"
-; 0 = static (raw PHP). Named cache services (memcached, APCu) need the matching
-; PHP extension and a server; the Redis in this stack holds PHP sessions only.
 global_cache_service_type = "0"
 log_level = ""
+
+; ---------------------------------------------------------------------------
+; Security settings that ILIAS reads from client.ini.php (§7)
+; ---------------------------------------------------------------------------
+[security]
+password_min_length = "8"
+password_require_uppercase = "1"
+password_require_lowercase = "1"
+password_require_number = "1"
+login_lockout_attempts = "5"
+login_lockout_time = "900"
+
+; ---------------------------------------------------------------------------
+; SSO / SAML settings (§13)
+; ---------------------------------------------------------------------------
+[sso]
+enabled = "0"
+saml_idp_metadata_url = ""
+saml_sp_entity_id = "${ILIAS_HTTP_PATH}/login.php"
