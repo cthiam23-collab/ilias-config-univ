@@ -854,7 +854,68 @@ INSERT IGNORE INTO settings (setting, value, client_id) VALUES
     ('storage_limit_per_user', '1024', 'abs'),
     ('storage_limit_per_course', '5120', 'abs'),
     ('trash_retention_days', '30', 'abs'),
-    ('trash_auto_purge', '1', 'abs');
+    ('trash_auto_purge', '1', 'abs'),
+
+    -- Badges (Learning achievements)
+    ('badges_enabled', '1', 'abs'),
+    ('badges_allow_self_nomination', '0', 'abs'),
+
+    -- Calendar (Personal Workspace)
+    ('calendar_enabled', '1', 'abs'),
+    ('calendar_default_view', 'month', 'abs'),
+
+    -- Contacts (Communication)
+    ('contacts_enabled', '1', 'abs'),
+    ('contacts_show_email', '1', 'abs'),
+
+    -- Mail (Communication)
+    ('mail_enabled', '1', 'abs'),
+    ('mail_from_name', 'ABS eCampus', 'abs'),
+    ('mail_from_address', 'noreply@abs-univ.com', 'abs'),
+    ('mail_notify_on_message', '1', 'abs'),
+
+    -- News (Communication)
+    ('news_enabled', '1', 'abs'),
+    ('news_items_per_page', '10', 'abs'),
+
+    -- Comments (Communication)
+    ('comments_enabled', '1', 'abs'),
+    ('comments_allow_anonymous', '0', 'abs'),
+
+    -- Profile and Privacy
+    ('profile_public_by_default', '0', 'abs'),
+    ('privacy_show_online_status', '1', 'abs'),
+    ('privacy_allow_contact_requests', '1', 'abs'),
+
+    -- Voting
+    ('voting_enabled', '1', 'abs'),
+    ('voting_allow_multiple_votes', '0', 'abs'),
+
+    -- Blogs
+    ('blogs_enabled', '1', 'abs'),
+    ('blogs_allow_comments', '1', 'abs'),
+
+    -- Booking pool
+    ('booking_enabled', '1', 'abs'),
+    ('booking_allow_self_booking', '1', 'abs'),
+
+    -- Chat
+    ('chat_enabled', '1', 'abs'),
+
+    -- Data Collection
+    ('data_collection_enabled', '1', 'abs'),
+
+    -- Forums
+    ('forums_enabled', '1', 'abs'),
+    ('forums_allow_anonymous', '0', 'abs'),
+
+    -- Files
+    ('files_enabled', '1', 'abs'),
+    ('files_allow_public_download', '0', 'abs'),
+
+    -- Dashboard
+    ('dashboard_enabled', '1', 'abs'),
+    ('dashboard_show_course_overview', '1', 'abs');
 
 -- ===========================================================================
 -- SECTION 9: SAML GROUP MAPPINGS (for Supabase IdP integration)

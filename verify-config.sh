@@ -129,7 +129,7 @@ EOF
 }
 
 check_ini_sections ilias.ini.php server clients setup tools log https
-check_ini_sections client.ini.php server client db auth language layout session cache system log cache_activated_components
+check_ini_sections client.ini.php server client db auth language layout session cache security sso system log cache_activated_components
 
 # These two counts are quoted in README-COOLIFY.md (5 and 8, "13 section blocks")
 # and INSTALLATION-RUNBOOK.md. Pin the exact sets: a renamed or added block fails
@@ -149,7 +149,7 @@ exact_sections() {
     fi
 }
 exact_sections ilias.ini.php "clients https log server tools"
-exact_sections client.ini.php "auth cache client db language layout server session"
+exact_sections client.ini.php "auth cache client db language layout security server session sso"
 
 # The runbook claims 40 administration rows; count them from the table itself
 # (the numbered smoke tests further down do not count), so a dropped row fails.
