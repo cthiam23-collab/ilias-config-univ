@@ -1,0 +1,13 @@
+feat(ecampus): add live-port overlay files for Coolify VPS deployment
+
+- configure-client.php: extended to write [security] and [sso] sections
+  into client.ini.php on every container start
+- apply-db-settings.sh: applies 185 DB settings keys (Section 8) via
+  INSERT IGNORE, safe for admin UI changes
+- start.sh: extended start wrapper that normalises client.ini, applies
+  DB settings, runs container-init.sh, verifies plugins, hands to Apache
+- ecampus-overlay.yaml: compose override with env vars, volumes,
+  named Customizing volume, /opt/ecampus read-only bind
+- install-live-port.sh: installs /opt/ecampus-live and applies overlay
+  to the Coolify-rendered compose without rebuilding the image
+- ilias-setup-roles.sql: copied for DB settings application
